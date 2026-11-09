@@ -1,0 +1,102 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Personal AI secretary Slack bot (Claude + Google Calendar + GitHub)
+
+Parameters:
+  SsmPrefix:
+    Type: String
+    Default: /ai-secretary
+    Description: SSM Parameter Store のパスプレフィックス（秘密情報はすべてこの下に置く）
+  ClaudeModel:
+    Type: String
+    Default: claude-opus-5-5
+  HistoryLimit:
+    Type: Number
+    Default: 20
+    Description: Claude に渡す直近の会話メッセージ数
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures: [arm64]
+    MemorySize: 512
+    Timeout: 300
+
+Resources:
+  SecretaryFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      # 自己呼び出しのため名前を固定する（!GetAtt で自分を参照すると循環参照になる）
+      FunctionName: !Sub "${AWS::StackName}-secretary"
+      CodeUri: src/
+      Handler: app.handler
+      Environment:
+        Variables:
+          SSM_PREFIX: !Ref SsmPrefix
+          CLAUDE_MODEL: !Ref ClaudeModel
+          HISTORY_LIMIT: !Ref HistoryLimit
+          TABLE_NAME: !Ref SecretaryTable
+          TZ_NAME: Asia/Tokyo
+      FunctionUrlConfig:
+        AuthType: NONE # 認証は Slack の署名検証で行う
+      EventInvokeConfig:
+        MaximumRetryAttempts: 0 # 非同期実行の自動リトライで二重返信しないように
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SecretaryTable
+        - Statement:
+            - Effect: Allow
+              Action:
+                - ssm:GetParametersByPath
+                - ssm:GetParameters
+                - ssm:GetParameter
+              Resource:
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SsmPrefix}"
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SsmPrefix}/*"
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource: !Sub "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-secretary"
+      Events:
+        MorningBriefing:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: cron(30 7 * * ? *)
+            ScheduleExpressionTimezone: Asia/Tokyo
+            Input: '{"job": "morning"}'
+            RetryPolicy:
+              MaximumRetryAttempts: 0
+        EveningReflection:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: cron(0 22 * * ? *)
+            ScheduleExpressionTimezone: Asia/Tokyo
+            Input: '{"job": "evening"}'
+            RetryPolicy:
+              MaximumRetryAttempts: 0
+
+  SecretaryTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
+Outputs:
+  SlackEventsUrl:
+    Description: Slack の Event Subscriptions > Request URL に設定する URL
+    Value: !GetAtt SecretaryFunctionUrl.FunctionUrl
+  FunctionName:
+    Value: !Ref SecretaryFunction
+  TableName:
+    Value: !Ref SecretaryTable

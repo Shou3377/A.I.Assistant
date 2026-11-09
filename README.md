@@ -1,2 +1,261 @@
-# A.I.Assistant
-Connect via Slack and have them act as my secretary
+# A.I.Assistant — 個人用AI秘書 Slack Bot
+
+Slack で話しかけると Claude が返事をする、自分専用の AI 秘書です。
+Google カレンダーの ToDo と GitHub の Issue を管理し、朝と夜には自分から声をかけてくれます。
+行動を後押しする秘書と、情報系の大学生向けの学習の先生を兼ねています。
+
+## できること
+
+| 機能 | 内容 |
+|---|---|
+| 会話 | DM、またはチャンネルで `@AI秘書` とメンションすると返事をする（チャンネルではスレッドで返信） |
+| ToDo | Google カレンダーの「ToDo」カレンダーに追加・完了・日付変更・削除。例：「明日までにレポート提出をToDoに入れて」 |
+| 予定 | 普段使っているカレンダーの予定を読む（任意） |
+| GitHub | 秘書用リポジトリの Issue の確認・作成・クローズ、日報 Markdown のコミット |
+| 朝 7:30 | 今日の予定・ToDo・期限が近い Issue・今日の学習テーマを DM に投稿 |
+| 夜 22:00 | 振り返りを促す投稿。返信すると日報として GitHub にコミットし、未完了の ToDo を翌日に移す |
+
+## 仕組み
+
+```
+Slack ──(Events API)──► Lambda Function URL
+                          │ ① 署名検証 → 重複チェック → 自分自身を非同期で呼ぶ → すぐ 200 を返す（3秒ルール対策）
+                          ▼
+                        Lambda（ワーカー）
+                          │ ② DynamoDB から直近の会話を取得
+                          │ ③ Claude を呼ぶ（tool use でカレンダー / GitHub を操作）
+                          │ ④ Slack に返信し、会話を DynamoDB に保存
+EventBridge Scheduler ──► Lambda（07:30 朝 / 22:00 夜、Asia/Tokyo）
+
+秘密情報（APIキー・トークンなど）はすべて SSM Parameter Store に保存
+```
+
+- **Lambda は1つ**で、受付・ワーカー・定時ジョブの3役を担当します（`src/app.py`）。
+- **ToDo** は「ToDo」カレンダー上の終日予定です。完了すると件名の先頭に `✅` が付きます。
+  前日以前の未完了 ToDo は、朝のブリーフィングのときに今日へ自動で持ち越します。
+- **Issue の期限**：GitHub の Issue には期限欄がないので、本文に `due: 2026-11-20` のような行を書く決まりにしています（秘書経由で作れば自動で入ります）。
+- **日報**はリポジトリの `daily/YYYY/MM/YYYY-MM-DD.md` に保存されます。
+- **自分以外のユーザーには反応しません**（SSM に登録したユーザーID のみ）。
+
+### ファイル構成
+
+```
+template.yaml           AWS SAM テンプレート（Lambda / Function URL / DynamoDB / Scheduler）
+slack-manifest.yaml     Slack アプリ作成用マニフェスト
+events/                 定時ジョブの手動テスト用イベント
+src/
+  app.py                エントリポイント（受付 / ワーカー / 定時ジョブの振り分け）
+  llm.py                Claude 呼び出しと tool use ループ
+  tools.py              Claude に渡すツールの定義と実行
+  prompts.py            秘書のキャラクター・朝/夜のプロンプト ← 好みに合わせて編集してOK
+  jobs.py               朝のブリーフィング・夜の振り返り・日報作成
+  google_calendar.py    Google Calendar API
+  github_client.py      GitHub API
+  slack_api.py          Slack API と署名検証
+  store.py              DynamoDB（会話履歴・状態）
+  config.py             SSM からの設定読み込み
+```
+
+---
+
+# セットアップ手順
+
+全体で 1〜2 時間ほどかかります。途中で控える値がたくさん出てくるので、**メモ帳を開いておく**と楽です。
+最後の手順 5 で、控えた値を SSM Parameter Store に登録します。
+
+| 控える値 | 取得する手順 |
+|---|---|
+| Slack Bot Token（`xoxb-...`） | 1 |
+| Slack Signing Secret | 1 |
+| 自分の Slack メンバーID（`U...`） | 1 |
+| Google サービスアカウントの JSON 鍵ファイル | 2 |
+| ToDo カレンダーのカレンダーID | 2 |
+| （任意）予定カレンダーのカレンダーID | 2 |
+| GitHub PAT（`github_pat_...`） | 3 |
+| GitHub リポジトリ名（`ユーザー名/リポジトリ名`） | 3 |
+| Anthropic API キー（`sk-ant-...`） | 4 |
+
+## 0. 事前準備（ツールのインストール）
+
+Windows を想定しています（Mac でもほぼ同じです）。
+
+1. **AWS アカウント**を作成します。
+2. **AWS CLI v2** をインストールします：https://docs.aws.amazon.com/ja_jp/cli/latest/userguide/getting-started-install.html
+3. **AWS SAM CLI** をインストールします（最新版にしてください）：https://docs.aws.amazon.com/ja_jp/serverless-application-model/latest/developerguide/install-sam-cli.html
+4. **Python 3.12** をインストールします：https://www.python.org/downloads/
+   - `sam build` は Lambda と同じバージョンの Python を使います。3.13 や 3.14 しか入っていないとビルドに失敗します。
+   - Docker Desktop が入っていれば、Python 3.12 の代わりに `sam build --use-container` も使えます。
+5. AWS CLI の認証を設定します。IAM ユーザー（または IAM Identity Center）を作って、次を実行します。
+   ```powershell
+   aws configure
+   # Default region name には ap-northeast-1（東京）を入力
+   ```
+   確認：`aws sts get-caller-identity` でアカウント情報が出れば OK です。
+
+## 1. Slack アプリを作る
+
+1. Slack で個人用のワークスペースを用意します（https://slack.com/get-started で無料で作れます）。
+2. https://api.slack.com/apps を開き、**Create New App** → **From a manifest** を選びます。
+3. ワークスペースを選び、このリポジトリの `slack-manifest.yaml` の中身を貼り付けて（YAML タブ）作成します。
+4. 左メニューの **Basic Information** → **App Credentials** にある **Signing Secret** を控えます。
+5. 左メニューの **Install App** → **Install to Workspace** → 許可します。
+   表示された **Bot User OAuth Token**（`xoxb-` で始まる）を控えます。
+6. **自分のメンバーID**を控えます：Slack で自分のアイコン → **プロフィール** → **︙** → **メンバーIDをコピー**（`U` で始まる文字列）。
+
+> Event Subscriptions（Slack からイベントを受け取る URL）は、デプロイして URL が決まってから設定します（手順 7）。
+
+## 2. Google カレンダーとサービスアカウントを設定する
+
+サービスアカウントは「ロボット用の Google アカウント」です。自分のカレンダーをこのアカウントに共有すると、Bot がそのカレンダーを読み書きできるようになります。
+
+### 2-1. サービスアカウントを作る
+
+1. https://console.cloud.google.com/ を開き、上部のプロジェクト選択から **新しいプロジェクト** を作ります（名前は `ai-secretary` など）。
+2. **API とサービス** → **ライブラリ** で「Google Calendar API」を検索し、**有効にする** を押します。
+3. **IAM と管理** → **サービス アカウント** → **サービス アカウントを作成**。
+   名前を入力して作成します（ロールの付与は不要なので、そのまま「完了」で OK）。
+4. 作成したサービスアカウントの **メールアドレス**（`xxx@プロジェクト名.iam.gserviceaccount.com`）を控えます。
+5. そのサービスアカウントを開き、**鍵** タブ → **鍵を追加** → **新しい鍵を作成** → **JSON** を選びます。
+   JSON ファイルがダウンロードされます。**これはパスワードと同じなので、Git にコミットしたり人に渡したりしないでください。**
+
+### 2-2. 「ToDo」カレンダーを作って共有する
+
+1. https://calendar.google.com/ を開き、左の **他のカレンダー** の **＋** → **新しいカレンダーを作成** で、名前「ToDo」のカレンダーを作ります。
+2. 作成した「ToDo」カレンダーの **設定と共有** を開きます。
+3. **特定のユーザーまたはグループと共有する** → **ユーザーやグループを追加** で、サービスアカウントのメールアドレスを入力します。
+   権限は **予定の変更** を選びます。
+4. 同じ画面の下の方にある **カレンダーの統合** → **カレンダー ID**（`...@group.calendar.google.com`）を控えます。
+
+### 2-3. （任意）普段の予定カレンダーを共有する
+
+朝のブリーフィングに授業やバイトなどの予定も入れたい場合は、メインのカレンダーも同じ方法でサービスアカウントに共有します。
+権限は **予定の表示（すべての予定の詳細）** で十分です。メインカレンダーのカレンダーID は、通常は自分の Gmail アドレスです。
+
+## 3. GitHub リポジトリと fine-grained PAT を用意する
+
+1. GitHub で秘書用のリポジトリを作ります（例：`secretary`、**Private** 推奨、「Add a README file」にチェック）。
+2. https://github.com/settings/personal-access-tokens/new を開きます（Settings → Developer settings → Personal access tokens → **Fine-grained tokens**）。
+3. 次のように設定して **Generate token** を押します。
+   - **Token name**：`ai-secretary`
+   - **Expiration**：お好みで（期限が切れたら作り直して、手順 5 で値を更新します）
+   - **Repository access**：**Only select repositories** → 手順 1 のリポジトリだけを選ぶ
+   - **Permissions** → **Repository permissions**：
+     - **Contents**：Read and write（日報のコミットに使用）
+     - **Issues**：Read and write
+     - **Metadata**：Read-only（自動で付きます）
+4. 表示されたトークン（`github_pat_...`）を控えます。この画面を閉じると二度と表示されません。
+5. リポジトリ名を `ユーザー名/リポジトリ名` の形式で控えます（例：`Shou3377/secretary`）。
+
+## 4. Anthropic API キーを発行する
+
+1. https://console.anthropic.com/ にログインします。
+2. **Billing** でクレジットを購入します（API は従量課金です）。
+3. **API Keys** → **Create Key** でキーを作り、`sk-ant-...` を控えます。
+
+## 5. 秘密情報を SSM Parameter Store に登録する
+
+控えた値を、暗号化された `SecureString` として登録します。PowerShell で次を実行してください（`"..."` を自分の値に置き換えます）。
+
+```powershell
+$region = "ap-northeast-1"
+aws ssm put-parameter --region $region --type SecureString --name /ai-secretary/anthropic_api_key     --value "sk-ant-..."
+aws ssm put-parameter --region $region --type SecureString --name /ai-secretary/slack_bot_token       --value "xoxb-..."
+aws ssm put-parameter --region $region --type SecureString --name /ai-secretary/slack_signing_secret  --value "Signing Secretの値"
+aws ssm put-parameter --region $region --type SecureString --name /ai-secretary/slack_owner_user_id   --value "U0123456789"
+aws ssm put-parameter --region $region --type SecureString --name /ai-secretary/google_todo_calendar_id --value "xxxx@group.calendar.google.com"
+aws ssm put-parameter --region $region --type SecureString --name /ai-secretary/github_token          --value "github_pat_..."
+aws ssm put-parameter --region $region --type SecureString --name /ai-secretary/github_repo           --value "ユーザー名/secretary"
+
+# サービスアカウントの JSON はファイルから読み込む（パスはダウンロードした場所に合わせる）
+aws ssm put-parameter --region $region --type SecureString --name /ai-secretary/google_service_account_json --value file://C:/Users/あなた/Downloads/xxxx.json
+
+# （任意）予定カレンダー
+aws ssm put-parameter --region $region --type SecureString --name /ai-secretary/google_schedule_calendar_id --value "you@gmail.com"
+```
+
+- 登録できたかの確認：`aws ssm get-parameters-by-path --region ap-northeast-1 --path /ai-secretary --query "Parameters[].Name"`
+- 値を更新するときは、同じコマンドに `--overwrite` を付けます。更新した値は、Lambda が次にコールドスタートしたとき（しばらく使わなかった後など）に反映されます。すぐ反映したいときは再デプロイしてください。
+- 登録が済んだら、ダウンロードした JSON 鍵ファイルは削除して構いません。
+
+## 6. デプロイする
+
+このリポジトリのフォルダで次を実行します。
+
+```powershell
+sam build
+sam deploy --guided
+```
+
+`--guided` ではいくつか質問されます。
+
+| 質問 | 入力例 |
+|---|---|
+| Stack Name | `ai-secretary` |
+| AWS Region | `ap-northeast-1` |
+| Parameter SsmPrefix / ClaudeModel / HistoryLimit | そのまま Enter（デフォルト） |
+| Confirm changes before deploy | `y` |
+| Allow SAM CLI IAM role creation | `y` |
+| **SecretaryFunction Function Url has no authentication. Is this okay?** | `y`（Slack の署名検証で守っています） |
+| Save arguments to configuration file | `y`（2回目以降は `sam build; sam deploy` だけで OK） |
+
+完了すると **Outputs** に `SlackEventsUrl`（`https://xxxx.lambda-url.ap-northeast-1.on.aws/`）が表示されるので控えます。
+
+## 7. Slack の Event Subscriptions を設定する
+
+1. https://api.slack.com/apps → 作ったアプリ → **Event Subscriptions** を開き、**Enable Events** をオンにします。
+2. **Request URL** に `SlackEventsUrl` を貼り付けます。数秒で **Verified ✓** になれば成功です。
+3. **Subscribe to bot events** → **Add Bot User Event** で次の2つを追加します。
+   - `message.im`（DM を受け取る）
+   - `app_mention`（メンションを受け取る）
+4. **Save Changes** を押します。画面上部に再インストールを求めるバナーが出たら、**reinstall your app** から再インストールします。
+
+## 8. 動かしてみる
+
+- Slack の左メニュー **App** から「AI秘書」を開き、DM で「こんにちは」と送ってみます。「💭 考え中…」が返答に変われば成功です。
+- 「明日の15時までに課題提出ってToDoに入れて」「今週のToDoは？」「二分探索を教えて」などを試してみてください。
+- チャンネルで使うときは、そのチャンネルに `/invite @AI秘書` してからメンションします。
+
+定時ジョブは、時間を待たずに手動で実行して試せます。
+
+```powershell
+sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file events/morning.json
+sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file events/evening.json
+```
+
+夜の投稿に返信すると（スレッドでも DM 直下でも可）、日報がコミットされ、未完了の ToDo が翌日に移ります。
+返信待ちの状態は翌日の昼 12 時ごろまで続きます。
+
+## ログの見方・困ったとき
+
+```powershell
+sam logs --stack-name ai-secretary --tail
+```
+
+| 症状 | 確認すること |
+|---|---|
+| Request URL が Verified にならない | `sam logs` を確認。`SSM parameters missing` と出ていたら手順 5 の登録漏れ。`invalid signature` なら Signing Secret の値が違う |
+| URL にアクセスすると `403 Forbidden` | SAM CLI が古い可能性があります。最新版に更新して再デプロイしてください |
+| DM しても反応しない | `slack_owner_user_id` が自分のメンバーID か確認。App Home の Messages タブが有効か、`message.im` を登録したか確認 |
+| 「Sending messages to this app has been turned off」と表示される | アプリ設定の **App Home** → **Show Tabs** → **Messages Tab** をオンにし、「Allow users to send Slash commands and messages from the messages tab」にチェック |
+| ToDo の操作で 404 / 403 エラー | カレンダーをサービスアカウントに **予定の変更** 権限で共有したか、カレンダーID が正しいか確認 |
+| GitHub で 403 / 404 エラー | PAT の対象リポジトリと権限（Contents / Issues の Read and write）、`github_repo` の表記を確認 |
+| `sam build` で Python のバージョンエラー | Python 3.12 をインストールするか、`sam build --use-container` を使う |
+
+## カスタマイズ
+
+- **秘書のキャラクターや学習の方向性**：`src/prompts.py` を編集して `sam build; sam deploy` します。
+- **通知の時刻**：`template.yaml` の `ScheduleExpression`（`cron(分 時 日 月 曜日 年)`、時刻は日本時間）を変えます。
+- **Claude に渡す会話の件数**：`sam deploy --parameter-overrides HistoryLimit=30`
+- **Claude のモデル**：デフォルトは `claude-opus-5-5` です。費用を抑えたい場合は `sam deploy --parameter-overrides ClaudeModel=claude-sonnet-5-5` などに変更できます。
+
+## 料金の目安
+
+個人利用なら AWS 側（Lambda / DynamoDB / Scheduler / SSM 標準パラメータ）はほぼ無料枠に収まります。
+主な費用は Anthropic API の従量課金です。使用量は https://console.anthropic.com/ の Usage で確認できます。
+
+## セキュリティについて
+
+- 秘密情報はコードに書かず、すべて SSM Parameter Store（SecureString）から読み込みます。
+- Slack からのリクエストは署名（HMAC-SHA256）とタイムスタンプで検証し、5 分以上前のリクエストは拒否します。
+- Bot は SSM に登録したオーナー以外のメッセージを無視します。カレンダーと GitHub を操作できる Bot なので、この設定は外さないでください。
+- GitHub PAT は秘書用リポジトリだけに権限を絞っています。

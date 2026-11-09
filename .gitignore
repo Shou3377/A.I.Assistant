@@ -1,0 +1,9 @@
+.aws-sam/
+__pycache__/
+*.pyc
+.venv/
+venv/
+# Google サービスアカウントの鍵は絶対にコミットしない
+*service-account*.json
+.env
+.env.*

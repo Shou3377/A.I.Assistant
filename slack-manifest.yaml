@@ -1,0 +1,24 @@
+# Slack アプリ作成用マニフェスト（README の手順 1 で使用）
+# Event Subscriptions はデプロイ後に URL が決まってから画面で設定する
+display_information:
+  name: AI秘書
+  description: 予定・ToDo・学習をサポートする個人用AI秘書
+features:
+  app_home:
+    home_tab_enabled: false
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false
+  bot_user:
+    display_name: ai-secretary
+    always_online: true
+oauth_config:
+  scopes:
+    bot:
+      - app_mentions:read
+      - chat:write
+      - im:history
+      - im:write
+settings:
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false
