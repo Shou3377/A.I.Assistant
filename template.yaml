@@ -7,9 +7,14 @@ Parameters:
     Type: String
     Default: /ai-secretary
     Description: SSM Parameter Store のパスプレフィックス（秘密情報はすべてこの下に置く）
-  ClaudeModel:
+  ChatModel:
     Type: String
-    Default: claude-opus-5-5
+    Default: claude-sonnet-5-5
+    Description: Slack での会話（秘書・先生役）に使う Claude のモデル
+  JobModel:
+    Type: String
+    Default: claude-haiku-5-5
+    Description: 朝のブリーフィング・夜の日報作成に使う Claude のモデル
   HistoryLimit:
     Type: Number
     Default: 20
@@ -33,7 +38,8 @@ Resources:
       Environment:
         Variables:
           SSM_PREFIX: !Ref SsmPrefix
-          CLAUDE_MODEL: !Ref ClaudeModel
+          CHAT_MODEL: !Ref ChatModel
+          JOB_MODEL: !Ref JobModel
           HISTORY_LIMIT: !Ref HistoryLimit
           TABLE_NAME: !Ref SecretaryTable
           TZ_NAME: Asia/Tokyo

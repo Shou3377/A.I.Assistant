@@ -18,24 +18,31 @@ def _client() -> anthropic.Anthropic:
     return anthropic.Anthropic(api_key=config.secret("anthropic_api_key"), timeout=240)
 
 
-def _create(messages: list, *, effort: str, tool_defs: list | None = None, output_format: dict | None = None):
+# サーバー側の自動フォールバック（fallbacks: "default"）に対応しているモデル。Haiku は非対応
+FALLBACK_MODELS = {"claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"}
+
+
+def _create(
+    messages: list, *, model: str, effort: str, tool_defs: list | None = None, output_format: dict | None = None
+):
     output_config = {"effort": effort}
     if output_format:
         output_config["format"] = output_format
     kwargs = {}
     if tool_defs:
         kwargs["tools"] = tool_defs
+    if model in FALLBACK_MODELS:
+        # 安全フィルタで拒否されたときは、Anthropic 推奨の別モデルでサーバー側が自動で再実行する
+        kwargs["betas"] = ["server-side-fallback-2026-07-01"]
+        kwargs["fallbacks"] = "default"
     return _client().beta.messages.create(
-        model=config.CLAUDE_MODEL,
+        model=model,
         max_tokens=16000,
         system=prompts.SYSTEM_PROMPT,
         messages=messages,
         output_config=output_config,
         # system とツール定義は固定なので、会話の先頭部分がキャッシュされる
         cache_control={"type": "ephemeral"},
-        # 安全フィルタで拒否されたときは、Anthropic 推奨の別モデルでサーバー側が自動で再実行する
-        betas=["server-side-fallback-2026-07-01"],
-        fallbacks="default",
         **kwargs,
     )
 
@@ -51,7 +58,7 @@ def chat(history: list[dict], user_text: str) -> str:
     messages = [*history, {"role": "user", "content": stamped}]
 
     for _ in range(MAX_TOOL_ROUNDS):
-        response = _create(messages, effort="medium", tool_defs=tools.TOOLS)
+        response = _create(messages, model=config.CHAT_MODEL, effort="medium", tool_defs=tools.TOOLS)
 
         if response.stop_reason == "refusal":
             return REFUSAL_MESSAGE
@@ -80,6 +87,7 @@ def generate_json(instructions: str, data: dict, schema: dict, effort: str = "me
     content = f"{instructions}\n\n<data>\n{json.dumps(data, ensure_ascii=False, indent=2)}\n</data>"
     response = _create(
         [{"role": "user", "content": content}],
+        model=config.JOB_MODEL,
         effort=effort,
         output_format={"type": "json_schema", "schema": schema},
     )

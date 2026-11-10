@@ -195,7 +195,7 @@ sam deploy --guided
 |---|---|
 | Stack Name | `ai-secretary` |
 | AWS Region | `ap-northeast-1` |
-| Parameter SsmPrefix / ClaudeModel / HistoryLimit | そのまま Enter（デフォルト） |
+| Parameter SsmPrefix / ChatModel / JobModel / HistoryLimit | そのまま Enter（デフォルト） |
 | Confirm changes before deploy | `y` |
 | Allow SAM CLI IAM role creation | `y` |
 | **SecretaryFunction Function Url has no authentication. Is this okay?** | `y`（Slack の署名検証で守っています） |
@@ -249,7 +249,14 @@ sam logs --stack-name ai-secretary --tail
 - **秘書のキャラクターや学習の方向性**：`src/prompts.py` を編集して `sam build; sam deploy` します。
 - **通知の時刻**：`template.yaml` の `ScheduleExpression`（`cron(分 時 日 月 曜日 年)`、時刻は日本時間）を変えます。
 - **Claude に渡す会話の件数**：`sam deploy --parameter-overrides HistoryLimit=30`
-- **Claude のモデル**：デフォルトは `claude-opus-5-5` です。費用を抑えたい場合は `sam deploy --parameter-overrides ClaudeModel=claude-sonnet-5-5` などに変更できます。
+- **Claude のモデル**：用途ごとに2つ設定できます。変えるときは `samconfig.toml` の `parameter_overrides` を書き換えて `sam deploy` します。
+
+  | 設定名 | 使う場面 | デフォルト |
+  |---|---|---|
+  | `ChatModel` | Slack での会話（秘書・先生役、ツール操作） | `claude-sonnet-5-5` |
+  | `JobModel` | 朝のブリーフィング・夜の日報作成 | `claude-haiku-5-5` |
+
+  たとえば会話の質をもっと上げたいなら `ChatModel` を `claude-opus-5-5` に、もっと節約したいなら `claude-haiku-5-5` にします。
 
 ## 料金の目安
 
