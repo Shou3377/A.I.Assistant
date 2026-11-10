@@ -107,6 +107,25 @@ TOOLS = [
         },
     },
     {
+        "name": "list_repo_files",
+        "description": "秘書用リポジトリのフォルダの中身（ファイルとフォルダ）を一覧する。"
+        "日報は daily/YYYY/MM/YYYY-MM-DD.md にある。path を省略するとリポジトリのルート。",
+        "input_schema": {
+            "type": "object",
+            "properties": {"path": {"type": "string", "description": "フォルダのパス（例: daily/2026/11）"}},
+            "required": [],
+        },
+    },
+    {
+        "name": "read_repo_file",
+        "description": "秘書用リポジトリのファイルの中身を読む。過去の日報やメモの確認に使う。",
+        "input_schema": {
+            "type": "object",
+            "properties": {"path": {"type": "string", "description": "ファイルのパス（例: daily/2026/11/2026-11-10.md）"}},
+            "required": ["path"],
+        },
+    },
+    {
         "name": "commit_daily_report",
         "description": "日報Markdownを秘書用リポジトリの daily/YYYY/MM/YYYY-MM-DD.md にコミットする（既存なら上書き）。",
         "input_schema": {
@@ -162,6 +181,11 @@ def _run(name: str, args: dict):
             )
         case "close_issue":
             return github_client.close_issue(_require(args, "number", int), args.get("comment", ""))
+        case "list_repo_files":
+            return github_client.list_files(args.get("path", ""))
+        case "read_repo_file":
+            path = _require(args, "path", str)
+            return {"path": path, "content": github_client.read_file(path)}
         case "commit_daily_report":
             day = _date(args, "date")
             url = github_client.commit_file(

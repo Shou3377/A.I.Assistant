@@ -11,8 +11,8 @@ Google カレンダーの ToDo と GitHub の Issue を管理し、朝と夜に�
 | 会話 | DM、またはチャンネルで `@AI秘書` とメンションすると返事をする（チャンネルではスレッドで返信） |
 | ToDo | Google カレンダーの「ToDo」カレンダーに追加・完了・日付変更・削除。例：「明日までにレポート提出をToDoに入れて」 |
 | 予定 | 普段使っているカレンダーの予定を読む（任意） |
-| GitHub | 秘書用リポジトリの Issue の確認・作成・クローズ、日報 Markdown のコミット |
-| 朝 7:30 | 今日の予定・ToDo・期限が近い Issue・今日の学習テーマを DM に投稿 |
+| GitHub | 秘書用リポジトリの Issue の確認・作成・クローズ、日報 Markdown のコミット、ファイル（過去の日報やメモ）の閲覧。例：「今週の日報を読んで振り返りして」 |
+| 朝 7:30 | 今日の予定・ToDo・昨日の日報の「明日やること」・期限が近い Issue・今日の学習テーマを DM に投稿 |
 | 夜 22:00 | 振り返りを促す投稿。返信すると日報として GitHub にコミットし、未完了の ToDo を翌日に移す |
 
 ## 仕組み
@@ -174,7 +174,10 @@ aws ssm put-parameter --region $region --type SecureString --name /ai-secretary/
 ```
 
 - 登録できたかの確認：`aws ssm get-parameters-by-path --region ap-northeast-1 --path /ai-secretary --query "Parameters[].Name"`
-- 値を更新するときは、同じコマンドに `--overwrite` を付けます。更新した値は、Lambda が次にコールドスタートしたとき（しばらく使わなかった後など）に反映されます。すぐ反映したいときは再デプロイしてください。
+- 値を更新するときは、同じコマンドに `--overwrite` を付けます。Bot は読み込んだ値をしばらく覚えているので、すぐ反映したいときは次のコマンドで Bot を起動し直します（コードを変えていないと `sam deploy` では反映されません）。
+  ```powershell
+  aws lambda update-function-configuration --function-name ai-secretary-secretary --description "restart $(Get-Date -Format s)"
+  ```
 - 登録が済んだら、ダウンロードした JSON 鍵ファイルは削除して構いません。
 
 ## 6. デプロイする

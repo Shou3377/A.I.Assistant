@@ -6,6 +6,7 @@ Issue には期限フィールドがないため、本文に `due: YYYY-MM-DD` �
 import base64
 import re
 from datetime import date
+from urllib.parse import quote
 
 import requests
 
@@ -77,15 +78,47 @@ def close_issue(number: int, comment: str = "") -> dict:
     return _to_issue(res.json())
 
 
+def _contents(path: str) -> str:
+    return "/contents/" + quote(path.strip("/"))
+
+
+def _get_contents(path: str):
+    res = _request("GET", _contents(path))
+    if res.status_code == 404:
+        raise FileNotFoundError(f"not found in repository: {path or '/'}")
+    res.raise_for_status()
+    return res.json()
+
+
+def list_files(path: str = "") -> list[dict]:
+    """ディレクトリ直下のファイルとフォルダを返す（path が空ならリポジトリのルート）。"""
+    data = _get_contents(path)
+    entries = data if isinstance(data, list) else [data]
+    return [{"name": e["name"], "path": e["path"], "type": e["type"]} for e in entries]
+
+
+def read_file(path: str, max_chars: int = 20000) -> str:
+    data = _get_contents(path)
+    if isinstance(data, list) or data.get("type") != "file":
+        raise IsADirectoryError(f"not a file: {path}")
+    # 1MB を超えるファイルは contents API が中身を返さない
+    if data.get("encoding") != "base64" or not data.get("content"):
+        raise ValueError(f"file is too large to read: {path}")
+    text = base64.b64decode(data["content"]).decode("utf-8", errors="replace")
+    if len(text) > max_chars:
+        return text[:max_chars] + f"\n\n…（長いため先頭 {max_chars} 文字のみ）"
+    return text
+
+
 def commit_file(path: str, content: str, message: str) -> str:
     """ファイルを作成または上書きしてコミットし、ファイルの URL を返す。"""
-    existing = _request("GET", f"/contents/{path}")
+    existing = _request("GET", _contents(path))
     payload = {"message": message, "content": base64.b64encode(content.encode()).decode()}
     if existing.status_code == 200:
         payload["sha"] = existing.json()["sha"]
     elif existing.status_code != 404:
         existing.raise_for_status()
-    res = _request("PUT", f"/contents/{path}", json=payload)
+    res = _request("PUT", _contents(path), json=payload)
     res.raise_for_status()
     return res.json()["content"]["html_url"]
 

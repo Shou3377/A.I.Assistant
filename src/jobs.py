@@ -36,6 +36,13 @@ def _safe(label: str, fn, *args):
         return {"error": f"{label} の取得に失敗しました"}
 
 
+def _yesterday_report(today: date) -> str | None:
+    try:
+        return github_client.read_file(github_client.daily_report_path(today - timedelta(days=1)))
+    except FileNotFoundError:  # 振り返りをしなかった日は日報がない
+        return None
+
+
 def morning() -> None:
     today = config.now().date()
     # 前日以前に完了しなかった ToDo を今日に持ち越す（夜の振り返りに返信しなかった日の取りこぼし対策）
@@ -46,6 +53,7 @@ def morning() -> None:
         "todos": _safe("ToDo", google_calendar.list_todos, today, today),
         "carried_over_todos": carried,
         "issues_due_soon": _safe("Issue", github_client.issues_due_within, today, ISSUE_DUE_DAYS),
+        "yesterday_report": _safe("前日の日報", _yesterday_report, today),
         "recent_learning_themes": _safe("学習テーマ履歴", store.recent_themes),
     }
     result = llm.generate_json(prompts.MORNING_INSTRUCTIONS, data, MORNING_SCHEMA)

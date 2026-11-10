@@ -1,0 +1,14 @@
+version = 0.1
+
+[default.deploy.parameters]
+stack_name = "ai-secretary"
+resolve_s3 = true
+s3_prefix = "ai-secretary"
+region = "ap-southeast-2"
+confirm_changeset = true
+capabilities = "CAPABILITY_IAM"
+parameter_overrides = "SsmPrefix=\"/ai-secretary\" ClaudeModel=\"claude-opus-5-5\" HistoryLimit=\"20\""
+image_repositories = []
+
+[default.global.parameters]
+region = "ap-southeast-2"
