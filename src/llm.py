@@ -8,6 +8,7 @@ import anthropic
 import config
 import prompts
 import tools
+import usage
 
 MAX_TOOL_ROUNDS = 10
 REFUSAL_MESSAGE = "ごめんなさい、その内容にはお答えできませんでした。言い方を変えてもう一度話しかけてみてください。"
@@ -23,7 +24,13 @@ FALLBACK_MODELS = {"claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "clau
 
 
 def _create(
-    messages: list, *, model: str, effort: str, tool_defs: list | None = None, output_format: dict | None = None
+    messages: list,
+    *,
+    purpose: str,
+    model: str,
+    effort: str,
+    tool_defs: list | None = None,
+    output_format: dict | None = None,
 ):
     output_config = {"effort": effort}
     if output_format:
@@ -35,7 +42,7 @@ def _create(
         # 安全フィルタで拒否されたときは、Anthropic 推奨の別モデルでサーバー側が自動で再実行する
         kwargs["betas"] = ["server-side-fallback-2026-07-01"]
         kwargs["fallbacks"] = "default"
-    return _client().beta.messages.create(
+    response = _client().beta.messages.create(
         model=model,
         max_tokens=16000,
         system=prompts.SYSTEM_PROMPT,
@@ -45,6 +52,8 @@ def _create(
         cache_control={"type": "ephemeral"},
         **kwargs,
     )
+    usage.record(purpose, response)
+    return response
 
 
 def _text(response) -> str:
@@ -58,7 +67,9 @@ def chat(history: list[dict], user_text: str) -> str:
     messages = [*history, {"role": "user", "content": stamped}]
 
     for _ in range(MAX_TOOL_ROUNDS):
-        response = _create(messages, model=config.CHAT_MODEL, effort="medium", tool_defs=tools.TOOLS)
+        response = _create(
+            messages, purpose="chat", model=config.CHAT_MODEL, effort="medium", tool_defs=tools.TOOLS
+        )
 
         if response.stop_reason == "refusal":
             return REFUSAL_MESSAGE
@@ -82,11 +93,12 @@ def chat(history: list[dict], user_text: str) -> str:
     return "ツールの呼び出しが多くなりすぎたので、いったん止めました。もう少し具体的に頼んでもらえますか？"
 
 
-def generate_json(instructions: str, data: dict, schema: dict, effort: str = "medium") -> dict:
-    """定時ジョブ用。データと指示を渡し、schema に沿った JSON を返す。"""
+def generate_json(purpose: str, instructions: str, data: dict, schema: dict, effort: str = "medium") -> dict:
+    """定時ジョブ用。データと指示を渡し、schema に沿った JSON を返す。purpose は料金レポートの用途名。"""
     content = f"{instructions}\n\n<data>\n{json.dumps(data, ensure_ascii=False, indent=2)}\n</data>"
     response = _create(
         [{"role": "user", "content": content}],
+        purpose=purpose,
         model=config.JOB_MODEL,
         effort=effort,
         output_format={"type": "json_schema", "schema": schema},

@@ -2,7 +2,7 @@
 
 1. 受付モード   : Lambda Function URL 経由の Slack イベント。署名検証して自分を非同期で呼び、即 200 を返す
 2. ワーカーモード: 受付モードからの非同期呼び出し。Claude で返答を作って Slack に投稿する
-3. 定時ジョブ   : EventBridge Scheduler からの {"job": "morning" | "evening"}
+3. 定時ジョブ   : EventBridge Scheduler からの {"job": "morning" | "evening" | "weekly_cost"}
 
 受付モードは Slack の 3 秒ルールに間に合わせるため、重いライブラリ（anthropic, google）を import しない。
 """
@@ -30,7 +30,7 @@ def handler(event, context):
         return receive(event)
     if event.get("type") == "slack_event":
         return process_slack_event(event["event"])
-    if event.get("job") in ("morning", "evening"):
+    if event.get("job") in ("morning", "evening", "weekly_cost"):
         import jobs
 
         getattr(jobs, event["job"])()

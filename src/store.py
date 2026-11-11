@@ -5,6 +5,7 @@
   EVENT#<event_id> / -                   Slack イベントの重複排除（1 日で失効）
   STATE            / REFLECTION          夜の振り返りの返信待ち状態
   THEME            / <YYYY-MM-DD>        出題した学習テーマ（60 日で失効）
+  USAGE            / <ISO 日時>#<id>      Claude API の使用量（90 日で失効）
 """
 
 import time
@@ -96,3 +97,18 @@ def save_theme(date: str, theme: str) -> None:
 def recent_themes(limit: int = 14) -> list[str]:
     res = _table.query(KeyConditionExpression=Key("pk").eq("THEME"), ScanIndexForward=False, Limit=limit)
     return [item["theme"] for item in res["Items"]]
+
+
+def put_usage(at: str, record_id: str, fields: dict) -> None:
+    _table.put_item(Item={"pk": "USAGE", "sk": f"{at}#{record_id}", **fields, "ttl": _ttl(90)})
+
+
+def usage_between(start: str, end: str) -> list[dict]:
+    items: list[dict] = []
+    kwargs = {"KeyConditionExpression": Key("pk").eq("USAGE") & Key("sk").between(start, end)}
+    while True:
+        res = _table.query(**kwargs)
+        items.extend(res["Items"])
+        if "LastEvaluatedKey" not in res:
+            return items
+        kwargs["ExclusiveStartKey"] = res["LastEvaluatedKey"]

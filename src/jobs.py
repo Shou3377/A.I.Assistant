@@ -9,6 +9,7 @@ import llm
 import prompts
 import slack_api
 import store
+import usage
 
 ISSUE_DUE_DAYS = 3
 
@@ -56,9 +57,13 @@ def morning() -> None:
         "yesterday_report": _safe("前日の日報", _yesterday_report, today),
         "recent_learning_themes": _safe("学習テーマ履歴", store.recent_themes),
     }
-    result = llm.generate_json(prompts.MORNING_INSTRUCTIONS, data, MORNING_SCHEMA)
+    result = llm.generate_json("morning", prompts.MORNING_INSTRUCTIONS, data, MORNING_SCHEMA)
     slack_api.post_message(slack_api.open_owner_dm(), result["message"])
     store.save_theme(today.isoformat(), result["learning_theme"])
+
+
+def weekly_cost() -> None:
+    slack_api.post_message(slack_api.open_owner_dm(), usage.weekly_report())
 
 
 def evening() -> None:
@@ -76,6 +81,7 @@ def handle_reflection(pending: dict, reflection_text: str) -> str:
     undone = [t for t in todos if not t["done"]]
 
     result = llm.generate_json(
+        "report",
         prompts.REPORT_INSTRUCTIONS,
         {
             "date": day.isoformat(),

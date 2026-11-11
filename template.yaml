@@ -79,6 +79,14 @@ Resources:
             Input: '{"job": "evening"}'
             RetryPolicy:
               MaximumRetryAttempts: 0
+        WeeklyCostReport:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: cron(0 21 ? * SUN *)
+            ScheduleExpressionTimezone: Asia/Tokyo
+            Input: '{"job": "weekly_cost"}'
+            RetryPolicy:
+              MaximumRetryAttempts: 0
 
   SecretaryTable:
     Type: AWS::DynamoDB::Table

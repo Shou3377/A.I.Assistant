@@ -14,6 +14,7 @@ Google カレンダーの ToDo と GitHub の Issue を管理し、朝と夜に�
 | GitHub | 秘書用リポジトリの Issue の確認・作成・クローズ、日報 Markdown のコミット、ファイル（過去の日報やメモ）の閲覧。例：「今週の日報を読んで振り返りして」 |
 | 朝 7:30 | 今日の予定・ToDo・昨日の日報の「明日やること」・期限が近い Issue・今日の学習テーマを DM に投稿 |
 | 夜 22:00 | 振り返りを促す投稿。返信すると日報として GitHub にコミットし、未完了の ToDo を翌日に移す |
+| 日曜 21:00 | 1週間分の Claude API 料金の目安（用途別・モデル別、先週との比較、月額の見込み）を DM に投稿 |
 
 ## 仕組み
 
@@ -48,7 +49,8 @@ src/
   llm.py                Claude 呼び出しと tool use ループ
   tools.py              Claude に渡すツールの定義と実行
   prompts.py            秘書のキャラクター・朝/夜のプロンプト ← 好みに合わせて編集してOK
-  jobs.py               朝のブリーフィング・夜の振り返り・日報作成
+  jobs.py               朝のブリーフィング・夜の振り返り・日報作成・週次料金レポート
+  usage.py              Claude API の使用量の記録と料金計算
   google_calendar.py    Google Calendar API
   github_client.py      GitHub API
   slack_api.py          Slack API と署名検証
@@ -223,6 +225,7 @@ sam deploy --guided
 ```powershell
 sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file events/morning.json
 sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file events/evening.json
+sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file events/weekly_cost.json
 ```
 
 夜の投稿に返信すると（スレッドでも DM 直下でも可）、日報がコミットされ、未完了の ToDo が翌日に移ります。
@@ -261,7 +264,9 @@ sam logs --stack-name ai-secretary --tail
 ## 料金の目安
 
 個人利用なら AWS 側（Lambda / DynamoDB / Scheduler / SSM 標準パラメータ）はほぼ無料枠に収まります。
-主な費用は Anthropic API の従量課金です。使用量は https://console.anthropic.com/ の Usage で確認できます。
+主な費用は Anthropic API の従量課金です。毎週日曜 21:00 に、その週の料金の目安が DM で届きます。
+これは `src/usage.py` の料金表から計算した目安なので、正確な金額は https://console.anthropic.com/ の Usage で確認してください。
+料金が改定されたときや、別のモデルを使うときは `src/usage.py` の `PRICES` を更新します。
 
 ## セキュリティについて
 
