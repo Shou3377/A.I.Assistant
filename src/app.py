@@ -89,8 +89,8 @@ def process_slack_event(ev: dict) -> dict:
     channel = ev["channel"]
     is_dm = ev.get("channel_type") == "im"
     thread_ts = ev.get("thread_ts")
-    # メンションはスレッドで返す。DM はユーザーがスレッドで書いたときだけスレッドで返す
-    reply_ts = thread_ts or (None if is_dm else ev["ts"])
+    # DM でもチャンネルでも、ユーザーがスレッドで書いたときだけスレッドで返す
+    reply_ts = thread_ts
     conv_key = channel if reply_ts is None else f"{channel}:{reply_ts}"
 
     placeholder = slack_api.post_message(channel, THINKING, reply_ts)
