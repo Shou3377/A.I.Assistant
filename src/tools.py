@@ -1,12 +1,20 @@
 """Claude に公開するツールの定義と実行。"""
 
 import json
-from datetime import date
+from datetime import date, datetime
 
+import config
 import github_client
 import google_calendar
+import routines
 
 _DATE = {"type": "string", "description": "YYYY-MM-DD 形式の日付"}
+_WHEN = {"type": "string", "description": "時刻指定は YYYY-MM-DDTHH:MM（日本時間）、終日予定は YYYY-MM-DD"}
+_WEEKDAYS = {
+    "type": "array",
+    "items": {"type": "string", "enum": routines.WEEKDAY_KEYS},
+    "description": "やる曜日。毎日なら7つすべて、平日なら mon〜fri",
+}
 
 TOOLS = [
     {
@@ -64,11 +72,97 @@ TOOLS = [
     },
     {
         "name": "list_schedule",
-        "description": "ユーザーの予定カレンダーから期間内の予定（授業・バイトなど）を取得する。読み取り専用。",
+        "description": "ユーザーの予定カレンダーから期間内の予定（授業・バイトなど）を取得する。"
+        "終日予定の end はその日を含む最終日。id は update_event / delete_event に使う。",
         "input_schema": {
             "type": "object",
             "properties": {"start_date": _DATE, "end_date": _DATE},
             "required": ["start_date", "end_date"],
+        },
+    },
+    {
+        "name": "add_event",
+        "description": "予定カレンダーに予定（授業・バイト・約束など）を追加する。"
+        "end を省略すると、時刻指定なら1時間、終日ならその日だけの予定になる。"
+        "締切のある作業は予定ではなく add_todo を使う。",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "start": _WHEN,
+                "end": {**_WHEN, "description": _WHEN["description"] + "。終日予定ではこの日を含む"},
+                "location": {"type": "string"},
+                "description": {"type": "string", "description": "補足メモ（任意）"},
+            },
+            "required": ["title", "start"],
+        },
+    },
+    {
+        "name": "update_event",
+        "description": "予定カレンダーの予定を変更する。指定した項目だけ変わり、start だけ指定すると元の長さのまま移動する。"
+        "event_id は list_schedule で得たもの。",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "event_id": {"type": "string"},
+                "title": {"type": "string"},
+                "start": _WHEN,
+                "end": _WHEN,
+                "location": {"type": "string"},
+                "description": {"type": "string"},
+            },
+            "required": ["event_id"],
+        },
+    },
+    {
+        "name": "delete_event",
+        "description": "予定カレンダーの予定を削除する。取り消せないので、ユーザーが削除を明示したときだけ使う。",
+        "input_schema": {
+            "type": "object",
+            "properties": {"event_id": {"type": "string"}},
+            "required": ["event_id"],
+        },
+    },
+    {
+        "name": "list_routines",
+        "description": "日課の一覧と、指定日（省略時は今日）の達成状況・連続達成日数（streak）を取得する。"
+        "scheduled_on_day はその日にやる日課か、done_on_day はその日に達成済みか。",
+        "input_schema": {"type": "object", "properties": {"date": _DATE}, "required": []},
+    },
+    {
+        "name": "add_routine",
+        "description": "日課（毎日・特定の曜日に繰り返すこと）を登録する。days を省略すると毎日。",
+        "input_schema": {
+            "type": "object",
+            "properties": {"name": {"type": "string", "description": "短い名前（例: AtCoder1問）"}, "days": _WEEKDAYS},
+            "required": ["name"],
+        },
+    },
+    {
+        "name": "update_routine",
+        "description": "日課の名前や曜日を変更する。連続日数の記録は引き継がれる。",
+        "input_schema": {
+            "type": "object",
+            "properties": {"routine_id": {"type": "string"}, "name": {"type": "string"}, "days": _WEEKDAYS},
+            "required": ["routine_id"],
+        },
+    },
+    {
+        "name": "delete_routine",
+        "description": "日課と、その達成記録を削除する。取り消せないので、ユーザーが削除を明示したときだけ使う。",
+        "input_schema": {
+            "type": "object",
+            "properties": {"routine_id": {"type": "string"}},
+            "required": ["routine_id"],
+        },
+    },
+    {
+        "name": "check_routine",
+        "description": "日課を達成済みにする（done=false で取り消し）。date を省略すると今日。結果に連続日数が入る。",
+        "input_schema": {
+            "type": "object",
+            "properties": {"routine_id": {"type": "string"}, "date": _DATE, "done": {"type": "boolean"}},
+            "required": ["routine_id"],
         },
     },
     {
@@ -155,6 +249,31 @@ def _date(args: dict, key: str) -> date:
         raise ToolInputError(f"'{key}' must be YYYY-MM-DD: {e}") from e
 
 
+def _when(args: dict, key: str) -> date | datetime | None:
+    """YYYY-MM-DD なら date、時刻付きなら日本時間の datetime。キーがなければ None。"""
+    value = args.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value:
+        raise ToolInputError(f"'{key}' must be a string")
+    try:
+        if len(value) == 10:
+            return date.fromisoformat(value)
+        dt = datetime.fromisoformat(value)
+    except ValueError as e:
+        raise ToolInputError(f"'{key}' must be YYYY-MM-DD or YYYY-MM-DDTHH:MM: {e}") from e
+    return dt.replace(tzinfo=config.TZ) if dt.tzinfo is None else dt.astimezone(config.TZ)
+
+
+def _weekdays(args: dict) -> list[int] | None:
+    value = args.get("days")
+    if value is None:
+        return None
+    if not isinstance(value, list) or any(d not in routines.WEEKDAY_KEYS for d in value):
+        raise ToolInputError(f"'days' must be a list of {routines.WEEKDAY_KEYS}")
+    return [routines.WEEKDAY_KEYS.index(d) for d in value]
+
+
 def _run(name: str, args: dict):
     match name:
         case "list_todos":
@@ -172,6 +291,41 @@ def _run(name: str, args: dict):
             return {"deleted": True}
         case "list_schedule":
             return google_calendar.list_schedule(_date(args, "start_date"), _date(args, "end_date"))
+        case "add_event":
+            start = _when(args, "start")
+            if start is None:
+                raise ToolInputError("'start' is required")
+            return google_calendar.add_event(
+                _require(args, "title", str),
+                start,
+                _when(args, "end"),
+                args.get("location", ""),
+                args.get("description", ""),
+            )
+        case "update_event":
+            return google_calendar.update_event(
+                _require(args, "event_id", str),
+                args.get("title"),
+                _when(args, "start"),
+                _when(args, "end"),
+                args.get("location"),
+                args.get("description"),
+            )
+        case "delete_event":
+            google_calendar.delete_event(_require(args, "event_id", str))
+            return {"deleted": True}
+        case "list_routines":
+            return routines.status(_date(args, "date") if args.get("date") else None)
+        case "add_routine":
+            return routines.add(_require(args, "name", str), _weekdays(args))
+        case "update_routine":
+            return routines.update(_require(args, "routine_id", str), args.get("name"), _weekdays(args))
+        case "delete_routine":
+            routines.delete(_require(args, "routine_id", str))
+            return {"deleted": True}
+        case "check_routine":
+            day = _date(args, "date") if args.get("date") else None
+            return routines.check(_require(args, "routine_id", str), day, args.get("done", True))
         case "list_issues":
             return github_client.list_issues(args.get("state", "open"), args.get("labels"))
         case "create_issue":

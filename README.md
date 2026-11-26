@@ -10,9 +10,10 @@ Google カレンダーの ToDo と GitHub の Issue を管理し、朝と夜に�
 |---|---|
 | 会話 | DM、またはチャンネルで `@Iza` とメンションすると返事をする（スレッド内で話しかけたときだけスレッドで返信） |
 | ToDo | Google カレンダーの「ToDo」カレンダーに追加・完了・日付変更・削除。例：「明日までにレポート提出をToDoに入れて」 |
-| 予定 | 普段使っているカレンダーの予定を読む（任意） |
+| 予定 | 普段使っているカレンダーの予定を読む・追加・変更・削除する（任意）。例：「金曜15時から1時間、ゼミの打ち合わせ入れて」 |
+| 日課 | 毎日・曜日指定で続けたいことを登録し、連続達成日数を数える。チャットで「AtCoderやった」と言うか、夜の振り返りに書くと記録される。例：「平日は英単語を日課にして」 |
 | GitHub | 秘書用リポジトリの Issue の確認・作成・クローズ、日報 Markdown のコミット、ファイル（過去の日報やメモ）の閲覧。例：「今週の日報を読んで振り返りして」 |
-| 朝 7:30 | 今日の予定・ToDo・昨日の日報の「明日やること」・期限が近い Issue・今日の学習テーマを DM に投稿 |
+| 朝 7:30 | 今日の予定・ToDo・日課と連続日数・昨日の日報の「明日やること」・期限が近い Issue・今日の学習テーマを DM に投稿 |
 | 夜 22:00 | 振り返りを促す投稿。返信すると日報として GitHub にコミットし、未完了の ToDo を翌日に移す |
 | 日曜 21:00 | 1週間分の Claude API 料金の目安（用途別・モデル別、先週との比較、月額の見込み）を DM に投稿 |
 
@@ -130,8 +131,8 @@ Windows を想定しています（Mac でもほぼ同じです）。
 
 ### 2-3. （任意）普段の予定カレンダーを共有する
 
-朝のブリーフィングに授業やバイトなどの予定も入れたい場合は、メインのカレンダーも同じ方法でサービスアカウントに共有します。
-権限は **予定の表示（すべての予定の詳細）** で十分です。メインカレンダーのカレンダーID は、通常は自分の Gmail アドレスです。
+朝のブリーフィングに授業やバイトなどの予定も入れたい場合や、Iza に予定を登録してもらいたい場合は、メインのカレンダーも同じ方法でサービスアカウントに共有します。
+権限は **予定の変更** にします（読むだけでよければ **予定の表示（すべての予定の詳細）** でも動きますが、予定の追加・変更・削除はできません）。メインカレンダーのカレンダーID は、通常は自分の Gmail アドレスです。
 
 ## 3. GitHub リポジトリと fine-grained PAT を用意する
 
@@ -197,7 +198,7 @@ sam deploy --guided
 |---|---|
 | Stack Name | `ai-secretary` |
 | AWS Region | `ap-northeast-1` |
-| Parameter SsmPrefix / ChatModel / JobModel / HistoryLimit | そのまま Enter（デフォルト） |
+| Parameter SsmPrefix / Model / HistoryLimit | そのまま Enter（デフォルト） |
 | Confirm changes before deploy | `y` |
 | Allow SAM CLI IAM role creation | `y` |
 | **SecretaryFunction Function Url has no authentication. Is this okay?** | `y`（Slack の署名検証で守っています） |
@@ -252,14 +253,8 @@ sam logs --stack-name ai-secretary --tail
 - **秘書のキャラクターや学習の方向性**：`src/prompts.py` を編集して `sam build; sam deploy` します。
 - **通知の時刻**：`template.yaml` の `ScheduleExpression`（`cron(分 時 日 月 曜日 年)`、時刻は日本時間）を変えます。
 - **Claude に渡す会話の件数**：`sam deploy --parameter-overrides HistoryLimit=30`
-- **Claude のモデル**：用途ごとに2つ設定できます。変えるときは `samconfig.toml` の `parameter_overrides` を書き換えて `sam deploy` します。
-
-  | 設定名 | 使う場面 | デフォルト |
-  |---|---|---|
-  | `ChatModel` | Slack での会話（秘書・先生役、ツール操作） | `claude-sonnet-5-5` |
-  | `JobModel` | 朝のブリーフィング・夜の日報作成 | `claude-haiku-5-5` |
-
-  たとえば会話の質をもっと上げたいなら `ChatModel` を `claude-opus-5-5` に、もっと節約したいなら `claude-haiku-5-5` にします。
+- **Claude のモデル**：会話・朝のブリーフィング・日報作成のすべてで `Model`（デフォルト `claude-sonnet-5-5`）を使います。
+  変えるときは `samconfig.toml` の `parameter_overrides` の `Model` を書き換えて `sam deploy` します（例：もっと質を上げたいなら `claude-opus-5-5`）。
 
 ## 料金の目安
 

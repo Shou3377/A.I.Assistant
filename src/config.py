@@ -8,8 +8,7 @@ from zoneinfo import ZoneInfo
 import boto3
 
 SSM_PREFIX = os.environ.get("SSM_PREFIX", "/ai-secretary").rstrip("/")
-CHAT_MODEL = os.environ.get("CHAT_MODEL", "claude-sonnet-5-5")  # Slack での会話
-JOB_MODEL = os.environ.get("JOB_MODEL", "claude-haiku-5-5")  # 定時ジョブ（形式の決まった作業）
+MODEL = os.environ.get("MODEL", "claude-sonnet-5-5")  # 会話・定時ジョブ共通
 HISTORY_LIMIT = int(os.environ.get("HISTORY_LIMIT", "20"))
 TABLE_NAME = os.environ.get("TABLE_NAME", "")
 TZ = ZoneInfo(os.environ.get("TZ_NAME", "Asia/Tokyo"))

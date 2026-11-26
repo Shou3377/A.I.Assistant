@@ -1,6 +1,7 @@
 """Google Calendar 連携。サービスアカウントに共有されたカレンダーを REST API で操作する。
 
 ToDo は「ToDo」カレンダー上の終日予定として表現し、完了したものは件名の先頭に ✅ を付ける。
+予定は予定カレンダー（google_schedule_calendar_id）に読み書きする。
 """
 
 import json
@@ -111,23 +112,104 @@ def roll_over_undone(before: date, to: date, lookback_days: int = 14) -> list[di
     return [move_todo(t["id"], to) for t in stale]
 
 
-# ---------- 予定（読み取りのみ） ----------
+# ---------- 予定 ----------
+
+DEFAULT_EVENT_MINUTES = 60
+
+
+def _schedule_calendar() -> str:
+    calendar_id = config.optional("google_schedule_calendar_id")
+    if not calendar_id:
+        raise RuntimeError("予定カレンダーが設定されていません（SSM の google_schedule_calendar_id）")
+    return calendar_id
+
+
+def _to_event(e: dict) -> dict:
+    """API の予定を扱いやすい形にする。終日予定の end は「その日を含む」最終日に直す。"""
+    all_day = "date" in e["start"]
+    if all_day:
+        end = (date.fromisoformat(e["end"]["date"]) - timedelta(days=1)).isoformat()
+    else:
+        end = e["end"]["dateTime"]
+    return {
+        "id": e["id"],
+        "title": e.get("summary", "(無題)"),
+        "start": e["start"].get("date") or e["start"]["dateTime"],
+        "end": end,
+        "all_day": all_day,
+        "location": e.get("location", ""),
+        "description": e.get("description", ""),
+    }
+
+
+def _parse_when(value: str) -> date | datetime:
+    return date.fromisoformat(value) if len(value) == 10 else datetime.fromisoformat(value)
+
+
+def _event_times(start: date | datetime, end: date | datetime | None) -> dict:
+    """API の start・end を作る。date なら終日予定（end はその日を含む）、datetime なら時刻指定。"""
+    if isinstance(start, datetime):
+        if end is None:
+            end = start + timedelta(minutes=DEFAULT_EVENT_MINUTES)
+        if not isinstance(end, datetime):
+            raise ValueError("時刻指定の予定は end も時刻付きで指定してください")
+        if end <= start:
+            raise ValueError("end は start より後にしてください")
+        tz = str(config.TZ)
+        return {
+            "start": {"dateTime": start.isoformat(), "timeZone": tz},
+            "end": {"dateTime": end.isoformat(), "timeZone": tz},
+        }
+    if isinstance(end, datetime):
+        raise ValueError("終日予定は end も日付だけで指定してください")
+    end = end or start
+    if end < start:
+        raise ValueError("end は start 以降の日付にしてください")
+    # 終日予定の end は API 上は翌日（その日を含まない）
+    return {"start": {"date": start.isoformat()}, "end": {"date": (end + timedelta(days=1)).isoformat()}}
 
 
 def list_schedule(start: date, end: date) -> list[dict]:
     calendar_id = config.optional("google_schedule_calendar_id")
     if not calendar_id:
         return []
-    events = []
-    for e in _list_events(calendar_id, start, end):
-        all_day = "date" in e["start"]
-        events.append(
-            {
-                "title": e.get("summary", "(無題)"),
-                "start": e["start"].get("date") or e["start"]["dateTime"],
-                "end": e["end"].get("date") or e["end"]["dateTime"],
-                "all_day": all_day,
-                "location": e.get("location", ""),
-            }
-        )
-    return events
+    return [_to_event(e) for e in _list_events(calendar_id, start, end)]
+
+
+def add_event(
+    title: str, start: date | datetime, end: date | datetime | None = None, location: str = "", description: str = ""
+) -> dict:
+    body = {"summary": title, "location": location, "description": description, **_event_times(start, end)}
+    return _to_event(_request("POST", _url(_schedule_calendar()), json=body))
+
+
+def update_event(
+    event_id: str,
+    title: str | None = None,
+    start: date | datetime | None = None,
+    end: date | datetime | None = None,
+    location: str | None = None,
+    description: str | None = None,
+) -> dict:
+    """指定した項目だけ変更する。start だけ変えたときは元の長さのまま移動する。"""
+    url = _url(_schedule_calendar(), event_id)
+    body: dict = {}
+    if title is not None:
+        body["summary"] = title
+    if location is not None:
+        body["location"] = location
+    if description is not None:
+        body["description"] = description
+    if start is not None or end is not None:
+        current = _to_event(_request("GET", url))
+        cur_start, cur_end = _parse_when(current["start"]), _parse_when(current["end"])
+        if start is None:
+            start = cur_start
+        elif end is None and isinstance(start, datetime) == isinstance(cur_start, datetime):
+            end = start + (cur_end - cur_start)
+        body.update(_event_times(start, end))
+    return _to_event(_request("PATCH", url, json=body))
+
+
+def delete_event(event_id: str) -> None:
+    _request("DELETE", _url(_schedule_calendar(), event_id))

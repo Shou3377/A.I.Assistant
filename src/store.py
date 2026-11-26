@@ -6,6 +6,8 @@
   STATE            / REFLECTION          夜の振り返りの返信待ち状態
   THEME            / <YYYY-MM-DD>        出題した学習テーマ（60 日で失効）
   USAGE            / <ISO 日時>#<id>      Claude API の使用量（90 日で失効）
+  ROUTINE          / <routine_id>         日課の定義（名前・曜日）
+  ROUTINELOG#<id>  / <YYYY-MM-DD>         日課を達成した日（連続日数の計算用）
 """
 
 import time
@@ -111,4 +113,52 @@ def usage_between(start: str, end: str) -> list[dict]:
         items.extend(res["Items"])
         if "LastEvaluatedKey" not in res:
             return items
+        kwargs["ExclusiveStartKey"] = res["LastEvaluatedKey"]
+
+
+# ---------- 日課 ----------
+
+
+def _routine(item: dict) -> dict:
+    # DynamoDB の数値は Decimal で返るので int に直す
+    return {"id": item["sk"], "name": item["name"], "days": [int(d) for d in item["days"]], "created": item["created"]}
+
+
+def put_routine(routine_id: str, name: str, days: list[int], created: str) -> None:
+    _table.put_item(Item={"pk": "ROUTINE", "sk": routine_id, "name": name, "days": days, "created": created})
+
+
+def get_routine(routine_id: str) -> dict | None:
+    item = _table.get_item(Key={"pk": "ROUTINE", "sk": routine_id}).get("Item")
+    return _routine(item) if item else None
+
+
+def list_routines() -> list[dict]:
+    res = _table.query(KeyConditionExpression=Key("pk").eq("ROUTINE"))
+    return sorted((_routine(i) for i in res["Items"]), key=lambda r: r["created"])
+
+
+def delete_routine(routine_id: str) -> None:
+    _table.delete_item(Key={"pk": "ROUTINE", "sk": routine_id})
+    with _table.batch_writer() as batch:
+        for day in routine_done_dates(routine_id):
+            batch.delete_item(Key={"pk": f"ROUTINELOG#{routine_id}", "sk": day})
+
+
+def set_routine_done(routine_id: str, day: str, done: bool) -> None:
+    key = {"pk": f"ROUTINELOG#{routine_id}", "sk": day}
+    if done:
+        _table.put_item(Item=key)
+    else:
+        _table.delete_item(Key=key)
+
+
+def routine_done_dates(routine_id: str, since: str = "0000-00-00") -> set[str]:
+    dates: set[str] = set()
+    kwargs = {"KeyConditionExpression": Key("pk").eq(f"ROUTINELOG#{routine_id}") & Key("sk").gte(since)}
+    while True:
+        res = _table.query(**kwargs)
+        dates.update(item["sk"] for item in res["Items"])
+        if "LastEvaluatedKey" not in res:
+            return dates
         kwargs["ExclusiveStartKey"] = res["LastEvaluatedKey"]

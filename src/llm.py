@@ -27,7 +27,6 @@ def _create(
     messages: list,
     *,
     purpose: str,
-    model: str,
     effort: str,
     tool_defs: list | None = None,
     output_format: dict | None = None,
@@ -38,6 +37,7 @@ def _create(
     kwargs = {}
     if tool_defs:
         kwargs["tools"] = tool_defs
+    model = config.MODEL
     if model in FALLBACK_MODELS:
         # 安全フィルタで拒否されたときは、Anthropic 推奨の別モデルでサーバー側が自動で再実行する
         kwargs["betas"] = ["server-side-fallback-2026-07-01"]
@@ -68,7 +68,7 @@ def chat(history: list[dict], user_text: str) -> str:
 
     for _ in range(MAX_TOOL_ROUNDS):
         response = _create(
-            messages, purpose="chat", model=config.CHAT_MODEL, effort="medium", tool_defs=tools.TOOLS
+            messages, purpose="chat", effort="medium", tool_defs=tools.TOOLS
         )
 
         if response.stop_reason == "refusal":
@@ -99,7 +99,6 @@ def generate_json(purpose: str, instructions: str, data: dict, schema: dict, eff
     response = _create(
         [{"role": "user", "content": content}],
         purpose=purpose,
-        model=config.JOB_MODEL,
         effort=effort,
         output_format={"type": "json_schema", "schema": schema},
     )

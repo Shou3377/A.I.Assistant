@@ -1,0 +1,52 @@
+# CLAUDE.md
+
+個人用 AI 秘書 Slack Bot「Iza」。AWS SAM（Lambda + DynamoDB + EventBridge Scheduler）で動く。
+セットアップ手順・機能一覧は README.md を参照。ここにはコードを触るときに知っておくべきことだけを書く。
+
+## コマンド
+
+```sh
+sam build                 # Python 3.12 が必要（無ければ sam build --use-container）
+sam deploy                # samconfig.toml の設定でデプロイ（region: ap-southeast-2, stack: ai-secretary）
+sam logs --stack-name ai-secretary --tail
+sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file events/morning.json   # evening / weekly_cost も同様
+```
+
+テストやリンターはない。動作確認はデプロイして Slack で話しかけるか、`sam remote invoke` で行う。
+
+## 構成の要点
+
+- **Lambda は 1 つで 3 役**（`src/app.py` の `handler` が振り分け）
+  1. 受付：Function URL 経由の Slack イベント → 署名検証 → `store.claim_event` で重複排除 → 自分自身を非同期 invoke → 即 200
+  2. ワーカー：`{"type": "slack_event"}` を受けて Claude で返答し、プレースホルダ「💭 考え中…」を書き換える
+  3. 定時ジョブ：`{"job": "morning" | "evening" | "weekly_cost"}` → `jobs.py` の同名関数
+- **受付モードでは重い import をしない**（`anthropic`, `google` など）。Slack の 3 秒ルールに間に合わせるため、`llm` / `jobs` は関数内で遅延 import している。新しい依存を追加するときもこの方針を守る。
+- 自己呼び出しのため関数名は `${StackName}-secretary` に固定している（`!GetAtt` は循環参照になる）。
+- 非同期実行・Scheduler ともにリトライ 0（二重返信防止）。
+- オーナー（SSM の `slack_owner_user_id`）以外の発言には反応しない。
+
+## モジュール
+
+| ファイル | 役割 |
+|---|---|
+| `llm.py` | `chat()`＝tool use ループ（最大 10 ラウンド）、`generate_json()`＝定時ジョブ用の JSON schema 出力。どちらも `_create()` 経由で、使用量を `usage.record` に記録する |
+| `tools.py` | Claude に渡すツール定義 `TOOLS` と `execute()`。ツールを足すときは定義と `_run` の分岐の両方を追加 |
+| `prompts.py` | キャラクター・朝/夜/日報のプロンプト。ユーザーが頻繁に手で調整するファイル |
+| `jobs.py` | 朝のブリーフィング、夜の振り返り投稿、振り返り返信→日報コミット＋未完了 ToDo 翌日移動、週次料金レポート |
+| `store.py` | DynamoDB 単一テーブル（pk/sk）。キー設計は docstring 参照 |
+| `usage.py` | 料金表 `PRICES` とコスト計算。モデルを追加・変更したら料金表も更新する |
+| `config.py` | 秘密情報は全部 SSM（`/ai-secretary/*`）から一括取得しコンテナ内でキャッシュ。環境変数でモデル等を設定 |
+| `google_calendar.py` / `github_client.py` / `slack_api.py` | 外部 API の薄いラッパー（`requests` 直叩き。SDK は使っていない） |
+
+## 決まりごと・注意点
+
+- モデル：会話・定時ジョブとも `MODEL`（既定 `claude-sonnet-5-5`）の 1 つだけ。Haiku は使わない方針。変更は `samconfig.toml` の `parameter_overrides` と `template.yaml` の既定値を揃える。`usage.py` の Haiku の料金は過去の記録の計算用に残している。
+- サーバー側フォールバック（`fallbacks: "default"`）は `llm.FALLBACK_MODELS` に含まれるモデルのみ。Haiku は非対応。
+- ToDo は「ToDo」カレンダーの終日予定。完了は件名先頭の `✅ ` で表す。
+- Issue の期限は本文の `due: YYYY-MM-DD` 行で表す（`github_client.DUE_PATTERN`）。
+- 日報のパスは `daily/YYYY/MM/YYYY-MM-DD.md`（秘書用の別リポジトリ側）。
+- 返信スレッド：ユーザーがスレッド内で書いたときだけスレッド返信。会話キーは `channel` または `channel:thread_ts`。
+- 振り返り待ち状態は 22:00 から 14 時間有効。DM での返信は日報として処理される。
+- タイムゾーンは Asia/Tokyo（`config.now()` を使う）。
+- コメント・docstring・ユーザー向けメッセージは日本語。
+- Google サービスアカウント鍵や `.env` は絶対にコミットしない。コミットするときはセキュリティ面を再確認する．

@@ -7,6 +7,7 @@ import github_client
 import google_calendar
 import llm
 import prompts
+import routines
 import slack_api
 import store
 import usage
@@ -22,8 +23,12 @@ MORNING_SCHEMA = {
 
 REPORT_SCHEMA = {
     "type": "object",
-    "properties": {"report": {"type": "string"}, "reply": {"type": "string"}},
-    "required": ["report", "reply"],
+    "properties": {
+        "report": {"type": "string"},
+        "reply": {"type": "string"},
+        "routines_done": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["report", "reply", "routines_done"],
     "additionalProperties": False,
 }
 
@@ -44,6 +49,10 @@ def _yesterday_report(today: date) -> str | None:
         return None
 
 
+def _routines_for_morning(today: date) -> list[dict]:
+    return [{"name": r["name"], "streak": r["streak"]} for r in routines.status(today, scheduled_only=True)]
+
+
 def morning() -> None:
     today = config.now().date()
     # 前日以前に完了しなかった ToDo を今日に持ち越す（夜の振り返りに返信しなかった日の取りこぼし対策）
@@ -56,6 +65,7 @@ def morning() -> None:
         "issues_due_soon": _safe("Issue", github_client.issues_due_within, today, ISSUE_DUE_DAYS),
         "yesterday_report": _safe("前日の日報", _yesterday_report, today),
         "recent_learning_themes": _safe("学習テーマ履歴", store.recent_themes),
+        "routines_today": _safe("日課", _routines_for_morning, today),
     }
     result = llm.generate_json("morning", prompts.MORNING_INSTRUCTIONS, data, MORNING_SCHEMA)
     slack_api.post_message(slack_api.open_owner_dm(), result["message"])
@@ -69,7 +79,14 @@ def weekly_cost() -> None:
 def evening() -> None:
     today = config.now().date()
     channel = slack_api.open_owner_dm()
-    ts = slack_api.post_message(channel, prompts.REFLECTION_PROMPT)
+    text = prompts.REFLECTION_PROMPT
+    try:
+        todays = routines.status(today, scheduled_only=True)
+        if todays:
+            text += f"\n今日の日課: {routines.streak_line(todays)}\n（やった日課も書いてくれたら記録しておきます）"
+    except Exception as e:  # 日課の取得に失敗しても振り返りの投稿は止めない
+        print(f"routines failed: {e!r}")
+    ts = slack_api.post_message(channel, text)
     store.set_reflection_pending(today.isoformat(), channel, ts)
 
 
@@ -79,6 +96,7 @@ def handle_reflection(pending: dict, reflection_text: str) -> str:
     tomorrow = day + timedelta(days=1)
     todos = google_calendar.list_todos(day, day)
     undone = [t for t in todos if not t["done"]]
+    todays_routines = routines.status(day, scheduled_only=True)
 
     result = llm.generate_json(
         "report",
@@ -88,11 +106,19 @@ def handle_reflection(pending: dict, reflection_text: str) -> str:
             "reflection": reflection_text,
             "todos_done": [t["title"] for t in todos if t["done"]],
             "todos_moving_to_tomorrow": [t["title"] for t in undone],
+            "routines": [{"id": r["id"], "name": r["name"], "already_done": r["done_on_day"]} for r in todays_routines],
         },
         REPORT_SCHEMA,
     )
     url = github_client.commit_file(github_client.daily_report_path(day), result["report"], f"日報 {day.isoformat()}")
     for todo in undone:
         google_calendar.move_todo(todo["id"], tomorrow)
+    known = {r["id"] for r in todays_routines}
+    for routine_id in set(result["routines_done"]) & known:
+        routines.check(routine_id, day)
     store.clear_reflection_pending()
-    return f"{result['reply']}\n\n📝 日報: {url}"
+
+    reply = f"{result['reply']}\n\n📝 日報: {url}"
+    if todays_routines:
+        reply += f"\n{routines.streak_line(routines.status(day, scheduled_only=True))}"
+    return reply
