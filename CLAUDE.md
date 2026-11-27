@@ -41,11 +41,15 @@ sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file event
 
 ## 決まりごと・注意点
 
-- モデル：会話・定時ジョブとも `MODEL`（既定 `claude-sonnet-5-5`）の 1 つだけ。Haiku は使わない方針。変更は `samconfig.toml` の `parameter_overrides` と `template.yaml` の既定値を揃える。`usage.py` の Haiku の料金は過去の記録の計算用に残している。
+- モデル：会話・定時ジョブとも同じ 1 つ。`secretary.md` のフロントマター `model:` が最優先（`instructions.model()`、`usage.PRICES` にあるものだけ）、なければ環境変数 `MODEL`（既定 `claude-haiku-5-5`）。既定値を変えるときは `samconfig.toml` の `parameter_overrides` と `template.yaml`・`config.py` を揃える。フロントマターはシステムプロンプトには入れない。
 - サーバー側フォールバック（`fallbacks: "default"`）は `llm.FALLBACK_MODELS` に含まれるモデルのみ。Haiku は非対応。
 - ToDo は「ToDo」カレンダーの終日予定。完了は件名先頭の `✅ ` で表す。タイトル・メモの変更は `update_todo`（完了マークは保つ）で、削除→作り直しはしない。
 - 予定の通知は `add_event` / `update_event` の `reminders`（`at`＝通知日時 か `minutes_before`）で `reminders.overrides`（popup）に変換する。
   API には「開始の何分前」で保存されるので、予定を動かすと通知も一緒にずれる。省略時は add＝カレンダー既定、update＝変更なし。
+- ToDo の労力（小/中/大）は説明欄の `労力: 大` の行で表し、`_to_todo` では `effort` に分けて `notes` からは除く。`update_todo` でメモを変えても労力は保つ。
+- 朝のブリーフィングと夜の振り返りの投稿先は `slack_api.post_channel()`（SSM の `slack_post_channel_id`、なければ DM）。週次料金レポートと声かけは常に DM。
+  チャンネルでは `message.channels` を購読していても、振り返りスレッドへのメンションなし返信だけを受け付ける（`app._should_handle`）。
+- 声かけ（`jobs.nudge`、12・15・18・20 時）は未完了 ToDo がなければ Claude を呼ばない。送るかどうかは `prompts.NUDGE_INSTRUCTIONS` で Claude が判断し、送ったものは DM の会話履歴にも残す。
 - Issue の期限は本文の `due: YYYY-MM-DD` 行で表す（`github_client.DUE_PATTERN`）。
 - 日報のパスは `daily/YYYY/MM/YYYY-MM-DD.md`（秘書用の別リポジトリ側）。
 - 返信スレッド：ユーザーがスレッド内で書いたときだけスレッド返信。会話キーは `channel` または `channel:thread_ts`。

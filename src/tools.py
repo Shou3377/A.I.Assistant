@@ -54,6 +54,11 @@ TOOLS = [
                 "title": {"type": "string"},
                 "date": _DATE,
                 "notes": {"type": "string", "description": "補足メモ（任意）"},
+                "effort": {
+                    "type": "string",
+                    "enum": ["小", "中", "大"],
+                    "description": "労力の目安。小=30分以内、中=1〜2時間、大=半日以上や何日かかかるもの",
+                },
             },
             "required": ["title", "date"],
         },
@@ -77,6 +82,11 @@ TOOLS = [
                 "todo_id": {"type": "string"},
                 "title": {"type": "string", "description": "新しいタイトル（完了マークは付けない）"},
                 "notes": {"type": "string", "description": "新しいメモ。空文字で消す"},
+                "effort": {
+                    "type": "string",
+                    "enum": ["小", "中", "大"],
+                    "description": "労力の目安。小=30分以内、中=1〜2時間、大=半日以上や何日かかかるもの",
+                },
             },
             "required": ["todo_id"],
         },
@@ -346,11 +356,15 @@ def _run(name: str, args: dict):
                 _date(args, "start_date"), _date(args, "end_date"), args.get("include_done", True)
             )
         case "add_todo":
-            return google_calendar.add_todo(_require(args, "title", str), _date(args, "date"), args.get("notes", ""))
+            return google_calendar.add_todo(
+                _require(args, "title", str), _date(args, "date"), args.get("notes", ""), args.get("effort")
+            )
         case "complete_todo":
             return google_calendar.set_todo_done(_require(args, "todo_id", str), args.get("done", True))
         case "update_todo":
-            return google_calendar.update_todo(_require(args, "todo_id", str), args.get("title"), args.get("notes"))
+            return google_calendar.update_todo(
+                _require(args, "todo_id", str), args.get("title"), args.get("notes"), args.get("effort")
+            )
         case "move_todo":
             return google_calendar.move_todo(_require(args, "todo_id", str), _date(args, "new_date"))
         case "delete_todo":

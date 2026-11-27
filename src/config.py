@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import boto3
 
 SSM_PREFIX = os.environ.get("SSM_PREFIX", "/ai-secretary").rstrip("/")
-MODEL = os.environ.get("MODEL", "claude-sonnet-5-5")  # 会話・定時ジョブ共通
+MODEL = os.environ.get("MODEL", "claude-haiku-5-5")  # 会話・定時ジョブ共通の既定値（secretary.md の model が優先）
 HISTORY_LIMIT = int(os.environ.get("HISTORY_LIMIT", "20"))
 TABLE_NAME = os.environ.get("TABLE_NAME", "")
 TZ = ZoneInfo(os.environ.get("TZ_NAME", "Asia/Tokyo"))
@@ -24,7 +24,7 @@ REQUIRED_PARAMS = [
     "github_token",
     "github_repo",
 ]
-OPTIONAL_PARAMS = ["google_schedule_calendar_id"]
+OPTIONAL_PARAMS = ["google_schedule_calendar_id", "slack_post_channel_id"]
 
 
 @lru_cache(maxsize=1)

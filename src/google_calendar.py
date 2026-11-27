@@ -5,6 +5,7 @@ ToDo は「ToDo」カレンダー上の終日予定として表現し、完了�
 """
 
 import json
+import re
 from datetime import date, datetime, time, timedelta
 from functools import lru_cache
 from urllib.parse import quote
@@ -17,6 +18,9 @@ import config
 API = "https://www.googleapis.com/calendar/v3/calendars/{cal}/events"
 SCOPES = ["https://www.googleapis.com/auth/calendar"]
 DONE_MARK = "✅ "
+# ToDo の労力は、説明欄の「労力: 大」のような行で表す（カレンダーアプリから手で書いてもよい）
+EFFORTS = ("小", "中", "大")
+EFFORT_PATTERN = re.compile(r"^労力[:：]\s*(小|中|大)\s*$\n?", re.MULTILINE)
 
 
 @lru_cache(maxsize=1)
@@ -66,13 +70,22 @@ def _todo_calendar() -> str:
 def _to_todo(event: dict) -> dict:
     summary = event.get("summary", "")
     done = summary.startswith(DONE_MARK)
+    notes = event.get("description", "")
+    match = EFFORT_PATTERN.search(notes)
     return {
         "id": event["id"],
         "title": summary[len(DONE_MARK) :] if done else summary,
         "date": event["start"].get("date") or event["start"]["dateTime"][:10],
         "done": done,
-        "notes": event.get("description", ""),
+        "effort": match.group(1) if match else None,  # 小 / 中 / 大。未設定なら None
+        "notes": EFFORT_PATTERN.sub("", notes).strip(),
     }
+
+
+def _description(notes: str, effort: str | None) -> str:
+    if effort is not None and effort not in EFFORTS:
+        raise ValueError(f"effort は {' / '.join(EFFORTS)} のどれかにしてください")
+    return f"労力: {effort}\n{notes}".strip() if effort else notes
 
 
 def _all_day(d: date) -> dict:
@@ -86,8 +99,8 @@ def list_todos(start: date, end: date, include_done: bool = True) -> list[dict]:
     return todos if include_done else [t for t in todos if not t["done"]]
 
 
-def add_todo(title: str, due: date, notes: str = "") -> dict:
-    body = {"summary": title, "description": notes, **_all_day(due), "transparency": "transparent"}
+def add_todo(title: str, due: date, notes: str = "", effort: str | None = None) -> dict:
+    body = {"summary": title, "description": _description(notes, effort), **_all_day(due), "transparency": "transparent"}
     return _to_todo(_request("POST", _url(_todo_calendar()), json=body))
 
 
@@ -98,10 +111,17 @@ def set_todo_done(todo_id: str, done: bool = True) -> dict:
     return _to_todo(_request("PATCH", _url(_todo_calendar(), todo_id), json={"summary": summary}))
 
 
-def update_todo(todo_id: str, title: str | None = None, notes: str | None = None) -> dict:
-    """ToDo のタイトル・メモを変更する。完了マーク（✅ ）は付いていればそのまま保つ。"""
+def update_todo(
+    todo_id: str, title: str | None = None, notes: str | None = None, effort: str | None = None
+) -> dict:
+    """ToDo のタイトル・メモ・労力を変更する。完了マーク（✅ ）と、指定しなかった項目はそのまま保つ。"""
     url = _url(_todo_calendar(), todo_id)
     body: dict = {}
+    current = _to_todo(_request("GET", url)) if (notes is not None or effort is not None) else None
+    if current is not None:
+        body["description"] = _description(
+            current["notes"] if notes is None else notes, current["effort"] if effort is None else effort
+        )
     if title is not None:
         title = title.strip()
         while title.startswith(DONE_MARK.strip()):  # 新しいタイトルに完了マークが混ざっていても二重にしない
@@ -110,10 +130,8 @@ def update_todo(todo_id: str, title: str | None = None, notes: str | None = None
             raise ValueError("title が空です")
         done = _to_todo(_request("GET", url))["done"]
         body["summary"] = (DONE_MARK if done else "") + title
-    if notes is not None:
-        body["description"] = notes
     if not body:
-        raise ValueError("title か notes のどちらかを指定してください")
+        raise ValueError("title・notes・effort のどれかを指定してください")
     return _to_todo(_request("PATCH", url, json=body))
 
 

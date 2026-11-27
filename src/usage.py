@@ -26,7 +26,7 @@ CACHE_WRITE_RATE = 1.25
 HAIKU_LONG_PROMPT = 100_000
 HAIKU_LONG_PRICES = (0.50, 2.50)
 
-PURPOSE_LABELS = {"chat": "会話", "morning": "朝のブリーフィング", "report": "日報作成"}
+PURPOSE_LABELS = {"chat": "会話", "morning": "朝のブリーフィング", "report": "日報作成", "nudge": "声かけ"}
 
 
 def record(purpose: str, response) -> None:

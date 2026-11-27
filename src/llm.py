@@ -37,7 +37,7 @@ def _create(
     kwargs = {}
     if tool_defs:
         kwargs["tools"] = tool_defs
-    model = config.MODEL
+    model = instructions.model()  # secretary.md の model（なければ config.MODEL）
     if model in FALLBACK_MODELS:
         # 安全フィルタで拒否されたときは、Anthropic 推奨の別モデルでサーバー側が自動で再実行する
         kwargs["betas"] = ["server-side-fallback-2026-07-01"]

@@ -9,8 +9,8 @@ Parameters:
     Description: SSM Parameter Store のパスプレフィックス（秘密情報はすべてこの下に置く）
   Model:
     Type: String
-    Default: claude-sonnet-5-5
-    Description: 会話・朝のブリーフィング・日報作成のすべてに使う Claude のモデル
+    Default: claude-haiku-5-5
+    Description: 会話・朝のブリーフィング・日報作成のすべてに使う Claude のモデル（secretary.md の model が優先）
   HistoryLimit:
     Type: Number
     Default: 20
@@ -72,6 +72,14 @@ Resources:
             ScheduleExpression: cron(0 22 * * ? *)
             ScheduleExpressionTimezone: Asia/Tokyo
             Input: '{"job": "evening"}'
+            RetryPolicy:
+              MaximumRetryAttempts: 0
+        TodoNudge:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: cron(0 12,15,18,20 * * ? *)
+            ScheduleExpressionTimezone: Asia/Tokyo
+            Input: '{"job": "nudge"}'
             RetryPolicy:
               MaximumRetryAttempts: 0
         WeeklyCostReport:

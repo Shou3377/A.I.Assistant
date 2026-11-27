@@ -2,7 +2,7 @@
 
 1. 受付モード   : Lambda Function URL 経由の Slack イベント。署名検証して自分を非同期で呼び、即 200 を返す
 2. ワーカーモード: 受付モードからの非同期呼び出し。Claude で返答を作って Slack に投稿する
-3. 定時ジョブ   : EventBridge Scheduler からの {"job": "morning" | "evening" | "weekly_cost"}
+3. 定時ジョブ   : EventBridge Scheduler からの {"job": "morning" | "evening" | "weekly_cost" | "nudge"}
 
 受付モードは Slack の 3 秒ルールに間に合わせるため、重いライブラリ（anthropic, google）を import しない。
 """
@@ -30,7 +30,7 @@ def handler(event, context):
         return receive(event)
     if event.get("type") == "slack_event":
         return process_slack_event(event["event"])
-    if event.get("job") in ("morning", "evening", "weekly_cost"):
+    if event.get("job") in ("morning", "evening", "weekly_cost", "nudge"):
         import jobs
 
         getattr(jobs, event["job"])()
@@ -50,8 +50,22 @@ def _should_handle(ev: dict) -> bool:
         return False
     if ev.get("user") != config.secret("slack_owner_user_id"):  # 個人用なのでオーナー以外には反応しない
         return False
-    is_dm = ev.get("type") == "message" and ev.get("channel_type") == "im"
-    return is_dm or ev.get("type") == "app_mention"
+    if ev.get("type") == "app_mention":
+        return True
+    if ev.get("type") != "message":
+        return False
+    if ev.get("channel_type") == "im":
+        return True
+    # チャンネルの普通の発言（message.channels を購読しているとき）は、夜の振り返りスレッドへの返信だけ扱う。
+    # メンション付きの発言は app_mention でも届くので、二重に処理しないようここでは除く
+    if ev.get("thread_ts") and not MENTION.search(ev.get("text", "")):
+        return _is_reflection_thread(ev["channel"], ev["thread_ts"])
+    return False
+
+
+def _is_reflection_thread(channel: str, thread_ts: str | None) -> bool:
+    pending = store.get_reflection_pending()
+    return bool(pending) and channel == pending["channel"] and thread_ts == pending["ts"]
 
 
 def receive(event: dict) -> dict:
@@ -87,7 +101,6 @@ def process_slack_event(ev: dict) -> dict:
         return {"ok": True}
 
     channel = ev["channel"]
-    is_dm = ev.get("channel_type") == "im"
     thread_ts = ev.get("thread_ts")
     # DM でもチャンネルでも、ユーザーがスレッドで書いたときだけスレッドで返す
     reply_ts = thread_ts
@@ -95,7 +108,8 @@ def process_slack_event(ev: dict) -> dict:
 
     placeholder = slack_api.post_message(channel, THINKING, reply_ts)
     try:
-        pending = store.get_reflection_pending() if is_dm else None
+        # 投稿先が DM でもチャンネル（#general など）でも、振り返りスレッドへの返信を日報として扱う
+        pending = store.get_reflection_pending()
         # 日報として扱うのは振り返りメッセージへのスレッド返信だけ。スレッド外の発言は通常の会話（ツールあり）に回す
         if pending and channel == pending["channel"] and thread_ts == pending["ts"]:
             import jobs

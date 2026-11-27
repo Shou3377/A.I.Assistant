@@ -62,6 +62,11 @@ def update_message(channel: str, ts: str, text: str) -> None:
 
 
 def open_owner_dm() -> str:
-    """オーナーとの DM チャンネル ID を返す（定時通知の投稿先）。"""
+    """オーナーとの DM チャンネル ID を返す（週次料金レポートなどの投稿先）。"""
     res = _call("conversations.open", {"users": config.secret("slack_owner_user_id")})
     return res["channel"]["id"]
+
+
+def post_channel() -> str:
+    """朝のブリーフィング・夜の振り返りの投稿先。SSM の slack_post_channel_id がなければオーナーとの DM。"""
+    return config.optional("slack_post_channel_id") or open_owner_dm()

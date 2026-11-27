@@ -13,8 +13,9 @@ Google カレンダーの ToDo と GitHub の Issue を管理し、朝と夜に�
 | 予定 | 普段使っているカレンダーの予定を読む・追加・変更・削除する（任意）。例：「金曜15時から1時間、ゼミの打ち合わせ入れて」 |
 | 日課 | 毎日・曜日指定で続けたいことを登録し、連続達成日数を数える。チャットで「AtCoderやった」と言うか、夜の振り返りに書くと記録される。例：「平日は英単語を日課にして」 |
 | GitHub | 秘書用リポジトリの Issue の確認・作成・クローズ、日報 Markdown のコミット、ファイル（過去の日報やメモ）の閲覧。例：「今週の日報を読んで振り返りして」 |
-| 朝 7:30 | 今日の予定・ToDo・日課と連続日数・昨日の日報の「明日やること」・期限が近い Issue・今日の学習テーマを DM に投稿 |
-| 夜 22:00 | 振り返りを促す投稿。スレッドで返信すると日報として GitHub にコミットし、未完了の ToDo を翌日に移す |
+| 朝 7:30 | 今日の予定・ToDo・日課と連続日数・昨日の日報の「明日やること」・期限が近い Issue・今日の学習テーマを投稿（投稿チャンネルを設定していればそのチャンネル、なければ DM） |
+| 夜 22:00 | 振り返りを促す投稿（朝と同じ投稿先）。スレッドで返信すると日報として GitHub にコミットし、未完了の ToDo を翌日に移す |
+| 12・15・18・20時 | ToDo のたまり具合と労力（ToDo の説明欄の「労力: 小/中/大」、なければ件名から推定）を見て、必要なときだけ DM で声をかける。順調なときは何も送らない |
 | 日曜 21:00 | 1週間分の Claude API 料金の目安（用途別・モデル別、先週との比較、月額の見込み）を DM に投稿 |
 
 ## 仕組み
@@ -175,6 +176,9 @@ aws ssm put-parameter --region $region --type SecureString --name /ai-secretary/
 
 # （任意）予定カレンダー
 aws ssm put-parameter --region $region --type SecureString --name /ai-secretary/google_schedule_calendar_id --value "you@gmail.com"
+
+# （任意）朝のブリーフィング・夜の振り返りを投稿するチャンネル（未設定なら DM）。手順 8 も参照
+aws ssm put-parameter --region $region --type SecureString --name /ai-secretary/slack_post_channel_id --value "C0123456789"
 ```
 
 - 登録できたかの確認：`aws ssm get-parameters-by-path --region ap-northeast-1 --path /ai-secretary --query "Parameters[].Name"`
@@ -214,13 +218,18 @@ sam deploy --guided
 3. **Subscribe to bot events** → **Add Bot User Event** で次の2つを追加します。
    - `message.im`（DM を受け取る）
    - `app_mention`（メンションを受け取る）
+   - （任意）`message.channels`：投稿チャンネルを設定したとき、振り返りスレッドに `@Iza` なしで返信できるようになります。
+     あわせて **OAuth & Permissions** の Bot Token Scopes に `channels:history` を追加します。振り返りスレッド以外の発言には反応しません。
 4. **Save Changes** を押します。画面上部に再インストールを求めるバナーが出たら、**reinstall your app** から再インストールします。
 
 ## 8. 動かしてみる
 
 - Slack の左メニュー **App** から「AI秘書」を開き、DM で「こんにちは」と送ってみます。「💭 考え中…」が返答に変われば成功です。
 - 「明日の15時までに課題提出ってToDoに入れて」「今週のToDoは？」「二分探索を教えて」などを試してみてください。
-- チャンネルで使うときは、そのチャンネルに `/invite @AI秘書` してからメンションします。
+- チャンネルで使うときは、そのチャンネルに `/invite @Iza` してからメンションします。
+- 朝・夜の投稿をチャンネル（例：#general）にしたいときは、そのチャンネルに `/invite @Iza` し、
+  チャンネル名をクリックして一番下に出る **チャンネル ID**（`C...`）を `slack_post_channel_id` に登録します（手順 5）。
+  チャンネルの投稿は他のメンバーにも見えるので、ToDo や日報の内容が見えても困らないチャンネルを選んでください。
 
 定時ジョブは、時間を待たずに手動で実行して試せます。
 
@@ -254,8 +263,15 @@ sam logs --stack-name ai-secretary --tail
 - **秘書のキャラクターや学習の方向性**：`src/prompts.py` を編集して `sam build; sam deploy` します。
 - **通知の時刻**：`template.yaml` の `ScheduleExpression`（`cron(分 時 日 月 曜日 年)`、時刻は日本時間）を変えます。
 - **Claude に渡す会話の件数**：`sam deploy --parameter-overrides HistoryLimit=30`
-- **Claude のモデル**：会話・朝のブリーフィング・日報作成のすべてで `Model`（デフォルト `claude-sonnet-5-5`）を使います。
-  変えるときは `samconfig.toml` の `parameter_overrides` の `Model` を書き換えて `sam deploy` します（例：もっと質を上げたいなら `claude-opus-5-5`）。
+- **Claude のモデル**：会話・朝のブリーフィング・日報作成・声かけのすべてで同じモデルを使います。
+  秘書用リポジトリの `secretary.md` の先頭に次のように書くとそのモデルになり（最大 1 時間で反映、デプロイ不要）、書かなければ `Model`（デフォルト `claude-haiku-5-5`）です。
+  使えるのは `src/usage.py` の料金表にあるモデルだけです。
+  ```markdown
+  ---
+  model: claude-sonnet-5-5
+  ---
+  ```
+  `Model` 自体を変えるときは `samconfig.toml` の `parameter_overrides` の `Model` を書き換えて `sam deploy` します（例：もっと質を上げたいなら `claude-opus-5-5`）。
 
 ## 料金の目安
 

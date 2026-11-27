@@ -8,6 +8,7 @@
   USAGE            / <ISO 日時>#<id>      Claude API の使用量（90 日で失効）
   ROUTINE          / <routine_id>         日課の定義（名前・曜日）
   ROUTINELOG#<id>  / <YYYY-MM-DD>         日課を達成した日（連続日数の計算用）
+  NUDGE            / <ISO 日時>             ToDo の状況を見て送った声かけ（7 日で失効）
 """
 
 import time
@@ -162,3 +163,15 @@ def routine_done_dates(routine_id: str, since: str = "0000-00-00") -> set[str]:
         if "LastEvaluatedKey" not in res:
             return dates
         kwargs["ExclusiveStartKey"] = res["LastEvaluatedKey"]
+
+
+# ---------- 声かけ ----------
+
+
+def save_nudge(at: str, message: str) -> None:
+    _table.put_item(Item={"pk": "NUDGE", "sk": at, "message": message, "ttl": _ttl(7)})
+
+
+def nudges_since(since: str) -> list[dict]:
+    res = _table.query(KeyConditionExpression=Key("pk").eq("NUDGE") & Key("sk").gte(since))
+    return [{"at": item["sk"], "message": item["message"]} for item in res["Items"]]

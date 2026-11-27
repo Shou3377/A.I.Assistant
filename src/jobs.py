@@ -69,8 +69,54 @@ def morning() -> None:
         "routines_today": _safe("日課", _routines_for_morning, today),
     }
     result = llm.generate_json("morning", prompts.MORNING_INSTRUCTIONS, data, MORNING_SCHEMA)
-    slack_api.post_message(slack_api.open_owner_dm(), result["message"])
+    slack_api.post_message(slack_api.post_channel(), result["message"])
     store.save_theme(today.isoformat(), result["learning_theme"])
+
+
+NUDGE_LOOKAHEAD_DAYS = 7
+
+NUDGE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "send": {"type": "boolean"},
+        "message": {"type": "string"},
+        "reason": {"type": "string"},
+    },
+    "required": ["send", "message", "reason"],
+    "additionalProperties": False,
+}
+
+
+def nudge() -> None:
+    """ToDo のたまり具合と労力を見て、必要なときだけオーナーに DM で声をかける。"""
+    now = config.now()
+    today = now.date()
+    upcoming = google_calendar.list_todos(today, today + timedelta(days=NUDGE_LOOKAHEAD_DAYS), include_done=False)
+    if not upcoming:  # 未完了の ToDo がなければ Claude を呼ばずに終わる
+        return
+    data = {
+        "now": f"{now:%Y-%m-%d (%a) %H:%M}",
+        "todos_today": [t for t in upcoming if t["date"] == today.isoformat()],
+        "todos_done_today": [t["title"] for t in google_calendar.list_todos(today, today) if t["done"]],
+        "todos_next_days": [t for t in upcoming if t["date"] != today.isoformat()],
+        "schedule_today": _safe("予定", google_calendar.list_schedule, today, today),
+        "issues_due_soon": _safe("Issue", github_client.issues_due_within, today, ISSUE_DUE_DAYS),
+        "routines_not_done_today": _safe("日課", _routines_not_done, today),
+        "nudges_sent_today": _safe("声かけ履歴", store.nudges_since, today.isoformat()),
+    }
+    result = llm.generate_json("nudge", prompts.NUDGE_INSTRUCTIONS, data, NUDGE_SCHEMA)
+    print(f"nudge send={result['send']} reason={result['reason']}")
+    if not result["send"] or not result["message"].strip():
+        return
+    channel = slack_api.open_owner_dm()
+    slack_api.post_message(channel, result["message"])
+    store.save_nudge(now.isoformat(), result["message"])
+    # 返信したときに Iza が何の話か分かるよう、DM の会話履歴にも残す
+    store.append_message(channel, "assistant", result["message"])
+
+
+def _routines_not_done(today: date) -> list[str]:
+    return [r["name"] for r in routines.status(today, scheduled_only=True) if not r["done_on_day"]]
 
 
 def weekly_cost() -> None:
@@ -79,7 +125,7 @@ def weekly_cost() -> None:
 
 def evening() -> None:
     today = config.now().date()
-    channel = slack_api.open_owner_dm()
+    channel = slack_api.post_channel()
     text = prompts.REFLECTION_PROMPT
     try:
         todays = routines.status(today, scheduled_only=True)

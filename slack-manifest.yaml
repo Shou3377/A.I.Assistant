@@ -15,6 +15,7 @@ oauth_config:
   scopes:
     bot:
       - app_mentions:read
+      - channels:history # 投稿チャンネルの振り返りスレッドに、メンションなしで返信できるようにする
       - chat:write
       - im:history
       - im:write
