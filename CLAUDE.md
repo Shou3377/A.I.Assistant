@@ -47,7 +47,7 @@ sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file event
 - Issue の期限は本文の `due: YYYY-MM-DD` 行で表す（`github_client.DUE_PATTERN`）。
 - 日報のパスは `daily/YYYY/MM/YYYY-MM-DD.md`（秘書用の別リポジトリ側）。
 - 返信スレッド：ユーザーがスレッド内で書いたときだけスレッド返信。会話キーは `channel` または `channel:thread_ts`。
-- 振り返り待ち状態は 22:00 から 14 時間有効。DM での返信は日報として処理される。
+- 振り返り待ち状態は 22:00 から 14 時間有効。日報として処理するのは振り返りメッセージへのスレッド返信（`thread_ts == pending["ts"]`）だけで、スレッド外の DM は通常の `chat()` に回す（日報処理ではツールが使えないため）。
 - キャラクター・口調・返答スタイル・返答テンプレートは秘書用リポジトリの `secretary.md` に一本化している。prompts.py に書かない。
   作業ごとの手順は同リポジトリの `manuals/`（日報のフォーマットは `manuals/manage_daily.md`）。
 - Bot が出す文字列（固定文・プロンプト例を含む）に絵文字を入れない（secretary.md の方針）。ToDo の完了マーク `✅ ` はカレンダー上のデータなので例外。

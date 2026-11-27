@@ -73,7 +73,7 @@ def get_history(conv_key: str, limit: int = config.HISTORY_LIMIT) -> list[dict]:
 
 
 def set_reflection_pending(date: str, channel: str, ts: str) -> None:
-    # 22:00 から翌日 12:00 までの返信を振り返りとして扱う
+    # 22:00 から翌日 12:00 まで、振り返りメッセージ（ts）へのスレッド返信を振り返りとして扱う
     expires = int(time.time()) + 14 * 60 * 60
     _table.put_item(
         Item={"pk": "STATE", "sk": "REFLECTION", "date": date, "channel": channel, "ts": ts, "ttl": expires}

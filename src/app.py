@@ -96,7 +96,8 @@ def process_slack_event(ev: dict) -> dict:
     placeholder = slack_api.post_message(channel, THINKING, reply_ts)
     try:
         pending = store.get_reflection_pending() if is_dm else None
-        if pending and channel == pending["channel"] and thread_ts in (None, pending["ts"]):
+        # 日報として扱うのは振り返りメッセージへのスレッド返信だけ。スレッド外の発言は通常の会話（ツールあり）に回す
+        if pending and channel == pending["channel"] and thread_ts == pending["ts"]:
             import jobs
 
             answer = jobs.handle_reflection(pending, text)
