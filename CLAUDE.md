@@ -53,6 +53,7 @@ sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file event
 - キャラクター・口調・返答スタイル・返答テンプレートは秘書用リポジトリの `secretary.md` に一本化している。prompts.py に書かない。
   作業ごとの手順は同リポジトリの `manuals/`（日報のフォーマットは `manuals/manage_daily.md`）。
 - Bot が出す文字列（固定文・プロンプト例を含む）に絵文字を入れない（secretary.md の方針）。ToDo の完了マーク `✅ ` はカレンダー上のデータなので例外。
+- 返答は短く（コスト対策）。操作の報告だけにし、頼まれていない ToDo・予定の一覧を並べ直さない（secretary.md の返答テンプレート＋`TOOL_GUIDE`）。
 - タイムゾーンは Asia/Tokyo（`config.now()` を使う）。深夜 0:00〜5:00 の「今日」「明日」は登録前に日付を確認させる（`prompts.TOOL_GUIDE`）。
 - コメント・docstring・ユーザー向けメッセージは日本語。
 - Google サービスアカウント鍵や `.env` は絶対にコミットしない。コミットするときはセキュリティ面を再確認する．

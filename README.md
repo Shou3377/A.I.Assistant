@@ -49,7 +49,8 @@ src/
   app.py                エントリポイント（受付 / ワーカー / 定時ジョブの振り分け）
   llm.py                Claude 呼び出しと tool use ループ
   tools.py              Claude に渡すツールの定義と実行
-  prompts.py            秘書のキャラクター・朝/夜のプロンプト ← 好みに合わせて編集してOK
+  prompts.py            ツールの使い方・朝/夜/日報のプロンプト ← 好みに合わせて編集してOK
+  instructions.py       秘書用リポジトリの secretary.md（キャラクター・返答スタイル）と manuals/ の読み込み
   jobs.py               朝のブリーフィング・夜の振り返り・日報作成・週次料金レポート
   usage.py              Claude API の使用量の記録と料金計算
   google_calendar.py    Google Calendar API
