@@ -11,6 +11,20 @@ import routines
 
 _DATE = {"type": "string", "description": "YYYY-MM-DD 形式の日付"}
 _WHEN = {"type": "string", "description": "時刻指定は YYYY-MM-DDTHH:MM（日本時間）、終日予定は YYYY-MM-DD"}
+_REMINDERS = {
+    "type": "array",
+    "maxItems": 5,
+    "items": {
+        "type": "object",
+        "properties": {
+            "at": {"type": "string", "description": "通知する日時 YYYY-MM-DDTHH:MM（日本時間）"},
+            "minutes_before": {"type": "integer", "description": "予定の開始の何分前に通知するか（終日予定はその日の0:00が基準）"},
+        },
+    },
+    "description": "通知（ポップアップ）。at か minutes_before のどちらかで指定する。"
+    "manage_event.md の「前日21:00に通知」は at に前日の 21:00 を入れる。"
+    "省略するとカレンダーの既定の通知（update_event では変更なし）、空配列なら通知なし。",
+}
 _WEEKDAYS = {
     "type": "array",
     "items": {"type": "string", "enum": routines.WEEKDAY_KEYS},
@@ -50,6 +64,20 @@ TOOLS = [
         "input_schema": {
             "type": "object",
             "properties": {"todo_id": {"type": "string"}, "done": {"type": "boolean"}},
+            "required": ["todo_id"],
+        },
+    },
+    {
+        "name": "update_todo",
+        "description": "ToDoのタイトルやメモを変更する（指定した項目だけ変わる）。完了済みなら完了のまま。"
+        "日付の変更は move_todo を使う。削除して作り直さないこと。todo_id は list_todos で得たもの。",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "todo_id": {"type": "string"},
+                "title": {"type": "string", "description": "新しいタイトル（完了マークは付けない）"},
+                "notes": {"type": "string", "description": "新しいメモ。空文字で消す"},
+            },
             "required": ["todo_id"],
         },
     },
@@ -94,6 +122,7 @@ TOOLS = [
                 "end": {**_WHEN, "description": _WHEN["description"] + "。終日予定ではこの日を含む"},
                 "location": {"type": "string"},
                 "description": {"type": "string", "description": "補足メモ（任意）"},
+                "reminders": _REMINDERS,
             },
             "required": ["title", "start"],
         },
@@ -101,6 +130,7 @@ TOOLS = [
     {
         "name": "update_event",
         "description": "予定カレンダーの予定を変更する。指定した項目だけ変わり、start だけ指定すると元の長さのまま移動する。"
+        "通知は開始の何分前かで保存されるので、日時を変えるときは reminders も指定し直す。"
         "event_id は list_schedule で得たもの。",
         "input_schema": {
             "type": "object",
@@ -111,6 +141,7 @@ TOOLS = [
                 "end": _WHEN,
                 "location": {"type": "string"},
                 "description": {"type": "string"},
+                "reminders": _REMINDERS,
             },
             "required": ["event_id"],
         },
@@ -276,6 +307,29 @@ def _when(args: dict, key: str) -> date | datetime | None:
     return dt.replace(tzinfo=config.TZ) if dt.tzinfo is None else dt.astimezone(config.TZ)
 
 
+def _reminders(args: dict) -> list[int | datetime] | None:
+    value = args.get("reminders")
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        raise ToolInputError("'reminders' must be a list")
+    result: list[int | datetime] = []
+    for item in value:
+        if not isinstance(item, dict) or ("at" in item) == ("minutes_before" in item):
+            raise ToolInputError("each reminder needs exactly one of 'at' or 'minutes_before'")
+        if "at" in item:
+            at = _when(item, "at")
+            if not isinstance(at, datetime):
+                raise ToolInputError("'at' must be YYYY-MM-DDTHH:MM")
+            result.append(at)
+        else:
+            minutes = item["minutes_before"]
+            if not isinstance(minutes, int) or isinstance(minutes, bool):
+                raise ToolInputError("'minutes_before' must be an integer")
+            result.append(minutes)
+    return result
+
+
 def _weekdays(args: dict) -> list[int] | None:
     value = args.get("days")
     if value is None:
@@ -295,6 +349,8 @@ def _run(name: str, args: dict):
             return google_calendar.add_todo(_require(args, "title", str), _date(args, "date"), args.get("notes", ""))
         case "complete_todo":
             return google_calendar.set_todo_done(_require(args, "todo_id", str), args.get("done", True))
+        case "update_todo":
+            return google_calendar.update_todo(_require(args, "todo_id", str), args.get("title"), args.get("notes"))
         case "move_todo":
             return google_calendar.move_todo(_require(args, "todo_id", str), _date(args, "new_date"))
         case "delete_todo":
@@ -312,6 +368,7 @@ def _run(name: str, args: dict):
                 _when(args, "end"),
                 args.get("location", ""),
                 args.get("description", ""),
+                _reminders(args),
             )
         case "update_event":
             return google_calendar.update_event(
@@ -321,6 +378,7 @@ def _run(name: str, args: dict):
                 _when(args, "end"),
                 args.get("location"),
                 args.get("description"),
+                _reminders(args),
             )
         case "delete_event":
             google_calendar.delete_event(_require(args, "event_id", str))

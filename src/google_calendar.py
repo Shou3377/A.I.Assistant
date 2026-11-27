@@ -98,6 +98,25 @@ def set_todo_done(todo_id: str, done: bool = True) -> dict:
     return _to_todo(_request("PATCH", _url(_todo_calendar(), todo_id), json={"summary": summary}))
 
 
+def update_todo(todo_id: str, title: str | None = None, notes: str | None = None) -> dict:
+    """ToDo のタイトル・メモを変更する。完了マーク（✅ ）は付いていればそのまま保つ。"""
+    url = _url(_todo_calendar(), todo_id)
+    body: dict = {}
+    if title is not None:
+        title = title.strip()
+        while title.startswith(DONE_MARK.strip()):  # 新しいタイトルに完了マークが混ざっていても二重にしない
+            title = title[len(DONE_MARK.strip()) :].lstrip()
+        if not title:
+            raise ValueError("title が空です")
+        done = _to_todo(_request("GET", url))["done"]
+        body["summary"] = (DONE_MARK if done else "") + title
+    if notes is not None:
+        body["description"] = notes
+    if not body:
+        raise ValueError("title か notes のどちらかを指定してください")
+    return _to_todo(_request("PATCH", url, json=body))
+
+
 def move_todo(todo_id: str, new_date: date) -> dict:
     return _to_todo(_request("PATCH", _url(_todo_calendar(), todo_id), json=_all_day(new_date)))
 
@@ -115,6 +134,11 @@ def roll_over_undone(before: date, to: date, lookback_days: int = 14) -> list[di
 # ---------- 予定 ----------
 
 DEFAULT_EVENT_MINUTES = 60
+MAX_REMINDERS = 5  # Google Calendar の上限
+MAX_REMINDER_MINUTES = 40320  # 4 週間
+
+# 通知の指定。int は開始の何分前か、datetime はその日時に通知
+Reminder = int | datetime
 
 
 def _schedule_calendar() -> str:
@@ -139,7 +163,34 @@ def _to_event(e: dict) -> dict:
         "all_day": all_day,
         "location": e.get("location", ""),
         "description": e.get("description", ""),
+        "reminders": _reminder_view(e.get("reminders")),
     }
+
+
+def _reminder_view(reminders: dict | None) -> list[int] | str:
+    """通知を「開始の何分前か」のリストで返す。カレンダーの既定のままなら "default"。"""
+    if not reminders or reminders.get("useDefault", True):
+        return "default"
+    return sorted(o["minutes"] for o in reminders.get("overrides", []))
+
+
+def _start_datetime(start: date | datetime) -> datetime:
+    """通知の計算の基準。終日予定はその日の 0:00（日本時間）。"""
+    return start if isinstance(start, datetime) else datetime.combine(start, time.min, config.TZ)
+
+
+def _reminders_body(reminders: list[Reminder], start: date | datetime) -> dict:
+    """API の reminders を作る。空リストなら通知なし。"""
+    if len(reminders) > MAX_REMINDERS:
+        raise ValueError(f"通知は {MAX_REMINDERS} 件までです")
+    base = _start_datetime(start)
+    overrides = []
+    for r in reminders:
+        minutes = r if isinstance(r, int) else int((base - r).total_seconds() // 60)
+        if not 0 <= minutes <= MAX_REMINDER_MINUTES:
+            raise ValueError(f"通知は予定の開始前 4 週間以内にしてください（{r} は範囲外）")
+        overrides.append({"method": "popup", "minutes": minutes})
+    return {"useDefault": False, "overrides": overrides}
 
 
 def _parse_when(value: str) -> date | datetime:
@@ -177,9 +228,17 @@ def list_schedule(start: date, end: date) -> list[dict]:
 
 
 def add_event(
-    title: str, start: date | datetime, end: date | datetime | None = None, location: str = "", description: str = ""
+    title: str,
+    start: date | datetime,
+    end: date | datetime | None = None,
+    location: str = "",
+    description: str = "",
+    reminders: list[Reminder] | None = None,
 ) -> dict:
+    """reminders が None ならカレンダーの既定の通知、空リストなら通知なし。"""
     body = {"summary": title, "location": location, "description": description, **_event_times(start, end)}
+    if reminders is not None:
+        body["reminders"] = _reminders_body(reminders, start)
     return _to_event(_request("POST", _url(_schedule_calendar()), json=body))
 
 
@@ -190,8 +249,12 @@ def update_event(
     end: date | datetime | None = None,
     location: str | None = None,
     description: str | None = None,
+    reminders: list[Reminder] | None = None,
 ) -> dict:
-    """指定した項目だけ変更する。start だけ変えたときは元の長さのまま移動する。"""
+    """指定した項目だけ変更する。start だけ変えたときは元の長さのまま移動する。
+
+    reminders が None なら通知は変えない（分数で保存されるので、予定を動かすと通知も一緒にずれる）。
+    """
     url = _url(_schedule_calendar(), event_id)
     body: dict = {}
     if title is not None:
@@ -200,14 +263,20 @@ def update_event(
         body["location"] = location
     if description is not None:
         body["description"] = description
-    if start is not None or end is not None:
+    if start is not None or end is not None or reminders is not None:
         current = _to_event(_request("GET", url))
         cur_start, cur_end = _parse_when(current["start"]), _parse_when(current["end"])
-        if start is None:
-            start = cur_start
-        elif end is None and isinstance(start, datetime) == isinstance(cur_start, datetime):
-            end = start + (cur_end - cur_start)
-        body.update(_event_times(start, end))
+        if start is None and end is None:
+            new_start = cur_start
+        else:
+            if start is None:
+                start = cur_start
+            elif end is None and isinstance(start, datetime) == isinstance(cur_start, datetime):
+                end = start + (cur_end - cur_start)
+            body.update(_event_times(start, end))
+            new_start = start
+        if reminders is not None:
+            body["reminders"] = _reminders_body(reminders, new_start)
     return _to_event(_request("PATCH", url, json=body))
 
 

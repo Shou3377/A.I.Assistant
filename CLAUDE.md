@@ -43,7 +43,9 @@ sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file event
 
 - モデル：会話・定時ジョブとも `MODEL`（既定 `claude-sonnet-5-5`）の 1 つだけ。Haiku は使わない方針。変更は `samconfig.toml` の `parameter_overrides` と `template.yaml` の既定値を揃える。`usage.py` の Haiku の料金は過去の記録の計算用に残している。
 - サーバー側フォールバック（`fallbacks: "default"`）は `llm.FALLBACK_MODELS` に含まれるモデルのみ。Haiku は非対応。
-- ToDo は「ToDo」カレンダーの終日予定。完了は件名先頭の `✅ ` で表す。
+- ToDo は「ToDo」カレンダーの終日予定。完了は件名先頭の `✅ ` で表す。タイトル・メモの変更は `update_todo`（完了マークは保つ）で、削除→作り直しはしない。
+- 予定の通知は `add_event` / `update_event` の `reminders`（`at`＝通知日時 か `minutes_before`）で `reminders.overrides`（popup）に変換する。
+  API には「開始の何分前」で保存されるので、予定を動かすと通知も一緒にずれる。省略時は add＝カレンダー既定、update＝変更なし。
 - Issue の期限は本文の `due: YYYY-MM-DD` 行で表す（`github_client.DUE_PATTERN`）。
 - 日報のパスは `daily/YYYY/MM/YYYY-MM-DD.md`（秘書用の別リポジトリ側）。
 - 返信スレッド：ユーザーがスレッド内で書いたときだけスレッド返信。会話キーは `channel` または `channel:thread_ts`。
