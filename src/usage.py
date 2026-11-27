@@ -91,7 +91,7 @@ def weekly_report() -> str:
     prompt_total = tokens["input"] + tokens["cache_write"] + tokens["cache_read"]
 
     lines = [
-        "## 💰 今週の Claude API 料金（目安）",
+        "## 今週の Claude API 料金（目安）",
         f"{week_start:%m/%d} 〜 {now:%m/%d}",
         "",
         f"**合計：{_usd(total)}**（API 呼び出し {len(items)} 回）",

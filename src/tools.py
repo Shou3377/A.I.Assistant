@@ -6,6 +6,7 @@ from datetime import date, datetime
 import config
 import github_client
 import google_calendar
+import instructions
 import routines
 
 _DATE = {"type": "string", "description": "YYYY-MM-DD 形式の日付"}
@@ -220,6 +221,16 @@ TOOLS = [
         },
     },
     {
+        "name": "read_manual",
+        "description": "秘書用リポジトリの manuals/ にある作業マニュアルを読む。"
+        "ToDo・イベント・日報・本の作業の前に、secretary.md の表にある該当マニュアルを読むこと。",
+        "input_schema": {
+            "type": "object",
+            "properties": {"name": {"type": "string", "description": "manuals/ 直下のファイル名（例: manage_todo.md）"}},
+            "required": ["name"],
+        },
+    },
+    {
         "name": "commit_daily_report",
         "description": "日報Markdownを秘書用リポジトリの daily/YYYY/MM/YYYY-MM-DD.md にコミットする（既存なら上書き）。",
         "input_schema": {
@@ -340,6 +351,9 @@ def _run(name: str, args: dict):
         case "read_repo_file":
             path = _require(args, "path", str)
             return {"path": path, "content": github_client.read_file(path)}
+        case "read_manual":
+            name = _require(args, "name", str)
+            return {"name": name, "content": instructions.read_manual(name)}
         case "commit_daily_report":
             day = _date(args, "date")
             url = github_client.commit_file(

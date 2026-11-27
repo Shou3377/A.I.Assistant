@@ -31,7 +31,8 @@ sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file event
 |---|---|
 | `llm.py` | `chat()`＝tool use ループ（最大 10 ラウンド）、`generate_json()`＝定時ジョブ用の JSON schema 出力。どちらも `_create()` 経由で、使用量を `usage.record` に記録する |
 | `tools.py` | Claude に渡すツール定義 `TOOLS` と `execute()`。ツールを足すときは定義と `_run` の分岐の両方を追加 |
-| `prompts.py` | キャラクター・朝/夜/日報のプロンプト。ユーザーが頻繁に手で調整するファイル |
+| `instructions.py` | 秘書用リポジトリの `secretary.md` を取得してシステムプロンプトを組み立てる（コンテナ内で 1 時間キャッシュ、失敗時は `prompts.FALLBACK_CHARACTER`）。`read_manual` で `manuals/` 直下だけを読む |
+| `prompts.py` | ツールの使い方（`TOOL_GUIDE`）と朝/夜/日報の定時ジョブの指示だけ。ユーザーが頻繁に手で調整するファイル |
 | `jobs.py` | 朝のブリーフィング、夜の振り返り投稿、振り返り返信→日報コミット＋未完了 ToDo 翌日移動、週次料金レポート |
 | `store.py` | DynamoDB 単一テーブル（pk/sk）。キー設計は docstring 参照 |
 | `usage.py` | 料金表 `PRICES` とコスト計算。モデルを追加・変更したら料金表も更新する |
@@ -47,6 +48,9 @@ sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file event
 - 日報のパスは `daily/YYYY/MM/YYYY-MM-DD.md`（秘書用の別リポジトリ側）。
 - 返信スレッド：ユーザーがスレッド内で書いたときだけスレッド返信。会話キーは `channel` または `channel:thread_ts`。
 - 振り返り待ち状態は 22:00 から 14 時間有効。DM での返信は日報として処理される。
+- キャラクター・口調・返答スタイル・返答テンプレートは秘書用リポジトリの `secretary.md` に一本化している。prompts.py に書かない。
+  作業ごとの手順は同リポジトリの `manuals/`（日報のフォーマットは `manuals/manage_daily.md`）。
+- Bot が出す文字列（固定文・プロンプト例を含む）に絵文字を入れない（secretary.md の方針）。ToDo の完了マーク `✅ ` はカレンダー上のデータなので例外。
 - タイムゾーンは Asia/Tokyo（`config.now()` を使う）。
 - コメント・docstring・ユーザー向けメッセージは日本語。
 - Google サービスアカウント鍵や `.env` は絶対にコミットしない。コミットするときはセキュリティ面を再確認する．

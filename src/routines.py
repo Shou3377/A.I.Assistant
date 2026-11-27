@@ -111,11 +111,11 @@ def check(routine_id: str, day: date | None = None, done: bool = True) -> dict:
 
 
 def streak_line(views: list[dict]) -> str:
-    """Slack に添える一行。例: 🔥 AtCoder 12日連続 / ⬜ 筋トレ"""
+    """Slack に添える一行。例: AtCoder 12日連続（達成） / 筋トレ（未達成）"""
     parts = []
     for v in views:
         if v["done_on_day"]:
-            parts.append(f"🔥 {v['name']} {v['streak']}日連続")
+            parts.append(f"{v['name']} {v['streak']}日連続（達成）")
         else:
-            parts.append(f"⬜ {v['name']}" + (f"（{v['streak']}日連続中）" if v["streak"] else ""))
+            parts.append(f"{v['name']}（未達成" + (f"、{v['streak']}日連続中）" if v["streak"] else "）"))
     return " / ".join(parts)

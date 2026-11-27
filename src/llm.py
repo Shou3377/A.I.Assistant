@@ -6,7 +6,7 @@ from functools import lru_cache
 import anthropic
 
 import config
-import prompts
+import instructions
 import tools
 import usage
 
@@ -45,10 +45,10 @@ def _create(
     response = _client().beta.messages.create(
         model=model,
         max_tokens=16000,
-        system=prompts.SYSTEM_PROMPT,
+        system=instructions.system_prompt(),
         messages=messages,
         output_config=output_config,
-        # system とツール定義は固定なので、会話の先頭部分がキャッシュされる
+        # system（secretary.md＋ツールの使い方）とツール定義は固定なので、会話の先頭部分がキャッシュされる
         cache_control={"type": "ephemeral"},
         **kwargs,
     )

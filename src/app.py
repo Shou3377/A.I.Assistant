@@ -20,7 +20,7 @@ import slack_api
 import store
 
 MENTION = re.compile(r"<@[A-Z0-9]+>")
-THINKING = "💭 考え中…"
+THINKING = "考え中…"
 
 _lambda = boto3.client("lambda")
 
@@ -109,5 +109,5 @@ def process_slack_event(ev: dict) -> dict:
         store.append_message(conv_key, "assistant", answer)
     except Exception as e:
         traceback.print_exc()
-        slack_api.update_message(channel, placeholder, f"⚠️ エラーが発生しました: `{type(e).__name__}: {e}`")
+        slack_api.update_message(channel, placeholder, f"エラーが発生しました: `{type(e).__name__}: {e}`")
     return {"ok": True}

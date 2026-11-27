@@ -5,6 +5,7 @@ from datetime import date, timedelta
 import config
 import github_client
 import google_calendar
+import instructions
 import llm
 import prompts
 import routines
@@ -100,7 +101,7 @@ def handle_reflection(pending: dict, reflection_text: str) -> str:
 
     result = llm.generate_json(
         "report",
-        prompts.REPORT_INSTRUCTIONS,
+        prompts.REPORT_INSTRUCTIONS.format(manual=instructions.daily_report_manual() or prompts.FALLBACK_DAILY_MANUAL),
         {
             "date": day.isoformat(),
             "reflection": reflection_text,
@@ -118,7 +119,7 @@ def handle_reflection(pending: dict, reflection_text: str) -> str:
         routines.check(routine_id, day)
     store.clear_reflection_pending()
 
-    reply = f"{result['reply']}\n\n📝 日報: {url}"
+    reply = f"{result['reply']}\n\n日報: {url}"
     if todays_routines:
         reply += f"\n{routines.streak_line(routines.status(day, scheduled_only=True))}"
     return reply
