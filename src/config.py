@@ -24,7 +24,7 @@ REQUIRED_PARAMS = [
     "github_token",
     "github_repo",
 ]
-OPTIONAL_PARAMS = ["google_schedule_calendar_id", "slack_post_channel_id"]
+OPTIONAL_PARAMS = ["google_schedule_calendar_id", "slack_post_channel_id", "slack_diary_channel_id"]
 
 
 @lru_cache(maxsize=1)

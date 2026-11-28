@@ -74,6 +74,15 @@ Resources:
             Input: '{"job": "evening"}'
             RetryPolicy:
               MaximumRetryAttempts: 0
+        DailyReport:
+          # 前日の日記から日報を作る（振り返りに返信しなかった日・日報作成後に日記を書き足した日のため）
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: cron(0 5 * * ? *)
+            ScheduleExpressionTimezone: Asia/Tokyo
+            Input: '{"job": "daily_report"}'
+            RetryPolicy:
+              MaximumRetryAttempts: 0
         TodoNudge:
           Type: ScheduleV2
           Properties:

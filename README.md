@@ -14,7 +14,9 @@ Google カレンダーの ToDo と GitHub の Issue を管理し、朝と夜に�
 | 日課 | 毎日・曜日指定で続けたいことを登録し、連続達成日数を数える。チャットで「AtCoderやった」と言うか、夜の振り返りに書くと記録される。例：「平日は英単語を日課にして」 |
 | GitHub | 秘書用リポジトリの Issue の確認・作成・クローズ、日報 Markdown のコミット、ファイル（過去の日報やメモ）の閲覧。例：「今週の日報を読んで振り返りして」 |
 | 朝 7:30 | 今日の予定・ToDo・日課と連続日数・昨日の日報の「明日やること」・期限が近い Issue・今日の学習テーマを投稿（投稿チャンネルを設定していればそのチャンネル、なければ DM） |
-| 夜 22:00 | 振り返りを促す投稿（朝と同じ投稿先）。スレッドで返信すると日報として GitHub にコミットし、未完了の ToDo を翌日に移す |
+| 日記 | 日記チャンネル（任意）に投稿すると、その日の日報ファイル末尾の `## 日記` に `- 14:20 本文` の形で追記し、✅ リアクションを付ける（返信なし・Claude は呼ばない） |
+| 夜 22:00 | 振り返りを促す投稿（朝と同じ投稿先）。スレッドで返信すると日記に追記し、その日の日記と ToDo の状況から日報を作って GitHub にコミットし、未完了の ToDo を翌日に移す |
+| 朝 5:00 | 前日の日記から日報を作る（振り返りに返信しなかった日や、日報を作った後に日記を書き足した日だけ。断片が増えていなければ何もしない） |
 | 12・15・18・20時 | ToDo のたまり具合と労力（ToDo の説明欄の「労力: 小/中/大」、なければ件名から推定）を見て、必要なときだけ DM で声をかける。順調なときは何も送らない |
 | 日曜 21:00 | 1週間分の Claude API 料金の目安（用途別・モデル別、先週との比較、月額の見込み）を DM に投稿 |
 
@@ -179,6 +181,9 @@ aws ssm put-parameter --region $region --type SecureString --name /ai-secretary/
 
 # （任意）朝のブリーフィング・夜の振り返りを投稿するチャンネル（未設定なら DM）。手順 8 も参照
 aws ssm put-parameter --region $region --type SecureString --name /ai-secretary/slack_post_channel_id --value "C0123456789"
+
+# （任意）日記チャンネル（未設定なら日記機能は使わない）。手順 8 も参照
+aws ssm put-parameter --region $region --type SecureString --name /ai-secretary/slack_diary_channel_id --value "C0123456789"
 ```
 
 - 登録できたかの確認：`aws ssm get-parameters-by-path --region ap-northeast-1 --path /ai-secretary --query "Parameters[].Name"`
@@ -219,7 +224,9 @@ sam deploy --guided
    - `message.im`（DM を受け取る）
    - `app_mention`（メンションを受け取る）
    - （任意）`message.channels`：投稿チャンネルを設定したとき、振り返りスレッドに `@Iza` なしで返信できるようになります。
-     あわせて **OAuth & Permissions** の Bot Token Scopes に `channels:history` を追加します。振り返りスレッド以外の発言には反応しません。
+     あわせて **OAuth & Permissions** の Bot Token Scopes に `channels:history` を追加します。振り返りスレッドと日記チャンネル以外の発言には反応しません。
+   - （日記を使うとき）日記チャンネルが公開なら `message.channels`、プライベートなら `message.groups`（Bot Token Scopes に `groups:history`）。
+     ✅ リアクションを付けるため、Bot Token Scopes に `reactions:write` も追加します。
 4. **Save Changes** を押します。画面上部に再インストールを求めるバナーが出たら、**reinstall your app** から再インストールします。
 
 ## 8. 動かしてみる
@@ -231,15 +238,19 @@ sam deploy --guided
   チャンネル名をクリックして一番下に出る **チャンネル ID**（`C...`）を `slack_post_channel_id` に登録します（手順 5）。
   チャンネルの投稿は他のメンバーにも見えるので、ToDo や日報の内容が見えても困らないチャンネルを選んでください。
 
+- 日記を使うときは、日記用のチャンネル（プライベート推奨）を作って `/invite @Iza` し、チャンネル ID を `slack_diary_channel_id` に登録します（手順 5）。
+  投稿はすべて日記として扱い、返信はしません。受け付けると ✅、失敗すると ❌ のリアクションが付きます。日付の区切りは日本時間の 0 時です。
+
 定時ジョブは、時間を待たずに手動で実行して試せます。
 
 ```powershell
 sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file events/morning.json
 sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file events/evening.json
 sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file events/weekly_cost.json
+sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file events/daily_report.json
 ```
 
-夜の投稿にスレッドで返信すると、日報がコミットされ、未完了の ToDo が翌日に移ります。スレッドの外に書いたことは通常の依頼として扱われます。
+夜の投稿にスレッドで返信すると、返信が日記に追記されて日報がコミットされ、未完了の ToDo が翌日に移ります。スレッドの外に書いたことは通常の依頼として扱われます。
 返信待ちの状態は翌日の昼 12 時ごろまで続きます。
 
 ## ログの見方・困ったとき

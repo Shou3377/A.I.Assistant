@@ -2,7 +2,9 @@
 
 1. 受付モード   : Lambda Function URL 経由の Slack イベント。署名検証して自分を非同期で呼び、即 200 を返す
 2. ワーカーモード: 受付モードからの非同期呼び出し。Claude で返答を作って Slack に投稿する
-3. 定時ジョブ   : EventBridge Scheduler からの {"job": "morning" | "evening" | "weekly_cost" | "nudge"}
+3. 定時ジョブ   : EventBridge Scheduler からの {"job": "morning" | "evening" | "weekly_cost" | "nudge" | "daily_report"}
+
+日記チャンネル（SSM の slack_diary_channel_id）への投稿は、ワーカーモードで日報ファイルに追記するだけで Claude は呼ばない。
 
 受付モードは Slack の 3 秒ルールに間に合わせるため、重いライブラリ（anthropic, google）を import しない。
 """
@@ -30,7 +32,7 @@ def handler(event, context):
         return receive(event)
     if event.get("type") == "slack_event":
         return process_slack_event(event["event"])
-    if event.get("job") in ("morning", "evening", "weekly_cost", "nudge"):
+    if event.get("job") in ("morning", "evening", "weekly_cost", "nudge", "daily_report"):
         import jobs
 
         getattr(jobs, event["job"])()
@@ -45,10 +47,21 @@ def _response(status: int, body: str = "", headers: dict | None = None) -> dict:
     return {"statusCode": status, "headers": headers or {"Content-Type": "text/plain"}, "body": body}
 
 
+def _is_diary_channel(channel: str | None) -> bool:
+    diary = slack_api.diary_channel()
+    return bool(diary) and channel == diary
+
+
 def _should_handle(ev: dict) -> bool:
-    if ev.get("bot_id") or ev.get("subtype"):  # Bot 自身の発言や編集・削除などは無視
+    if ev.get("bot_id"):
         return False
     if ev.get("user") != config.secret("slack_owner_user_id"):  # 個人用なのでオーナー以外には反応しない
+        return False
+    # 日記チャンネルの投稿はすべて日記の断片として扱う（画像付きの投稿 file_share も本文を記録する）。
+    # メンション付きの投稿は app_mention でも届くので、message の方だけ扱う
+    if _is_diary_channel(ev.get("channel")):
+        return ev.get("type") == "message" and ev.get("subtype") in (None, "file_share")
+    if ev.get("subtype"):  # 編集・削除などは無視
         return False
     if ev.get("type") == "app_mention":
         return True
@@ -96,6 +109,9 @@ def receive(event: dict) -> dict:
 
 
 def process_slack_event(ev: dict) -> dict:
+    if _is_diary_channel(ev["channel"]) and not _is_reflection_thread(ev["channel"], ev.get("thread_ts")):
+        return record_diary(ev)
+
     text = MENTION.sub("", ev.get("text", "")).strip()
     if not text:
         return {"ok": True}
@@ -114,7 +130,7 @@ def process_slack_event(ev: dict) -> dict:
         if pending and channel == pending["channel"] and thread_ts == pending["ts"]:
             import jobs
 
-            answer = jobs.handle_reflection(pending, text)
+            answer = jobs.handle_reflection(pending, text, ev["ts"])
         else:
             import llm
 
@@ -125,4 +141,20 @@ def process_slack_event(ev: dict) -> dict:
     except Exception as e:
         traceback.print_exc()
         slack_api.update_message(channel, placeholder, f"エラーが発生しました: `{type(e).__name__}: {e}`")
+    return {"ok": True}
+
+
+def record_diary(ev: dict) -> dict:
+    """日記チャンネルの投稿を日報ファイルの `## 日記` に追記する。返信はせず、リアクションで受け付けを伝える。"""
+    import diary
+
+    text = diary.clean_slack_text(ev.get("text", ""))
+    if not text:
+        return {"ok": True}
+    try:
+        diary.record(text, ev["ts"])
+        slack_api.add_reaction(ev["channel"], ev["ts"], "white_check_mark")
+    except Exception:
+        traceback.print_exc()
+        slack_api.add_reaction(ev["channel"], ev["ts"], "x")
     return {"ok": True}

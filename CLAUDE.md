@@ -9,7 +9,7 @@
 sam build                 # Python 3.12 が必要（無ければ sam build --use-container）
 sam deploy                # samconfig.toml の設定でデプロイ（region: ap-southeast-2, stack: ai-secretary）
 sam logs --stack-name ai-secretary --tail
-sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file events/morning.json   # evening / weekly_cost も同様
+sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file events/morning.json   # evening / weekly_cost / daily_report も同様
 ```
 
 テストやリンターはない。動作確認はデプロイして Slack で話しかけるか、`sam remote invoke` で行う。
@@ -19,7 +19,7 @@ sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file event
 - **Lambda は 1 つで 3 役**（`src/app.py` の `handler` が振り分け）
   1. 受付：Function URL 経由の Slack イベント → 署名検証 → `store.claim_event` で重複排除 → 自分自身を非同期 invoke → 即 200
   2. ワーカー：`{"type": "slack_event"}` を受けて Claude で返答し、プレースホルダ「💭 考え中…」を書き換える
-  3. 定時ジョブ：`{"job": "morning" | "evening" | "weekly_cost"}` → `jobs.py` の同名関数
+  3. 定時ジョブ：`{"job": "morning" | "evening" | "weekly_cost" | "nudge" | "daily_report"}` → `jobs.py` の同名関数
 - **受付モードでは重い import をしない**（`anthropic`, `google` など）。Slack の 3 秒ルールに間に合わせるため、`llm` / `jobs` は関数内で遅延 import している。新しい依存を追加するときもこの方針を守る。
 - 自己呼び出しのため関数名は `${StackName}-secretary` に固定している（`!GetAtt` は循環参照になる）。
 - 非同期実行・Scheduler ともにリトライ 0（二重返信防止）。
@@ -33,7 +33,8 @@ sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file event
 | `tools.py` | Claude に渡すツール定義 `TOOLS` と `execute()`。ツールを足すときは定義と `_run` の分岐の両方を追加 |
 | `instructions.py` | 秘書用リポジトリの `secretary.md` を取得してシステムプロンプトを組み立てる（コンテナ内で 1 時間キャッシュ、失敗時は `prompts.FALLBACK_CHARACTER`）。`read_manual` で `manuals/` 直下だけを読む |
 | `prompts.py` | ツールの使い方（`TOOL_GUIDE`）と朝/夜/日報の定時ジョブの指示だけ。ユーザーが頻繁に手で調整するファイル |
-| `jobs.py` | 朝のブリーフィング、夜の振り返り投稿、振り返り返信→日報コミット＋未完了 ToDo 翌日移動、週次料金レポート |
+| `jobs.py` | 朝のブリーフィング、夜の振り返り投稿、日記→日報の整形（`build_daily_report`。振り返り返信時と翌朝 5:00 の `daily_report`）＋未完了 ToDo 翌日移動、週次料金レポート |
+| `diary.py` | 日記チャンネルの投稿を日報ファイル末尾の `## 日記` に追記、日記セクションの分割・差し替え |
 | `store.py` | DynamoDB 単一テーブル（pk/sk）。キー設計は docstring 参照 |
 | `usage.py` | 料金表 `PRICES` とコスト計算。モデルを追加・変更したら料金表も更新する |
 | `config.py` | 秘密情報は全部 SSM（`/ai-secretary/*`）から一括取得しコンテナ内でキャッシュ。環境変数でモデル等を設定 |
@@ -52,8 +53,12 @@ sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file event
 - 声かけ（`jobs.nudge`、12・15・18・20 時）は未完了 ToDo がなければ Claude を呼ばない。送るかどうかは `prompts.NUDGE_INSTRUCTIONS` で Claude が判断し、送ったものは DM の会話履歴にも残す。
 - Issue の期限は本文の `due: YYYY-MM-DD` 行で表す（`github_client.DUE_PATTERN`）。
 - 日報のパスは `daily/YYYY/MM/YYYY-MM-DD.md`（秘書用の別リポジトリ側）。
+- 日記：日記チャンネル（SSM の `slack_diary_channel_id`）への投稿は、ワーカーで日報ファイル末尾の `## 日記` に `- HH:MM 本文` を追記して ✅ リアクションを付けるだけ（返信なし・Claude は呼ばない・会話履歴にも残さない）。日付は投稿時刻の JST。
+  日報は `## 日記` の断片（振り返りへの返信も日記に追記してから使う）と ToDo から作り、`## 日記` セクションは原文のまま残す（`diary.with_report`）。
+  作り直し判定と、移動済み ToDo の補完のため、作成時の断片数と翌日に移した ToDo を `REPORT/<date>` に保存している。
+  同じファイルへの同時書き込みは `github_client.update_file` が読み直してリトライする。
 - 返信スレッド：ユーザーがスレッド内で書いたときだけスレッド返信。会話キーは `channel` または `channel:thread_ts`。
-- 振り返り待ち状態は 22:00 から 14 時間有効。日報として処理するのは振り返りメッセージへのスレッド返信（`thread_ts == pending["ts"]`）だけで、スレッド外の DM は通常の `chat()` に回す（日報処理ではツールが使えないため）。
+- 振り返り待ち状態は 22:00 から 14 時間有効。日記への追記＋日報作成として処理するのは振り返りメッセージへのスレッド返信（`thread_ts == pending["ts"]`）だけで、スレッド外の DM は通常の `chat()` に回す（日報処理ではツールが使えないため）。
 - キャラクター・口調・返答スタイル・返答テンプレートは秘書用リポジトリの `secretary.md` に一本化している。prompts.py に書かない。
   作業ごとの手順は同リポジトリの `manuals/`（日報のフォーマットは `manuals/manage_daily.md`）。
 - Bot が出す文字列（固定文・プロンプト例を含む）に絵文字を入れない（secretary.md の方針）。ToDo の完了マーク `✅ ` はカレンダー上のデータなので例外。

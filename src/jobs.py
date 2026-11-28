@@ -1,8 +1,9 @@
-"""定時ジョブ（朝のブリーフィング・夜の振り返り）と、振り返りへの返信の処理。"""
+"""定時ジョブ（朝のブリーフィング・夜の振り返り・翌朝の日報作成など）と、振り返りへの返信の処理。"""
 
 from datetime import date, timedelta
 
 import config
+import diary
 import github_client
 import google_calendar
 import instructions
@@ -137,12 +138,20 @@ def evening() -> None:
     store.set_reflection_pending(today.isoformat(), channel, ts)
 
 
-def handle_reflection(pending: dict, reflection_text: str) -> str:
-    """振り返りの返信から日報を作ってコミットし、未完了 ToDo を翌日に回す。返信文を返す。"""
-    day = date.fromisoformat(pending["date"])
+def build_daily_report(day: date) -> tuple[str, dict, list[dict]]:
+    """その日の `## 日記` の断片と ToDo の状況から日報を作ってコミットし、未完了 ToDo を翌日に回す。
+
+    （ファイルの URL, Claude の出力, その日の日課）を返す。`## 日記` セクションは原文のまま残す。
+    """
     tomorrow = day + timedelta(days=1)
+    fragments = diary.entries(diary.read_section(day))
     todos = google_calendar.list_todos(day, day)
     undone = [t for t in todos if not t["done"]]
+    # 作り直すとき、前回の作成時に翌日へ移した ToDo はもうその日にないので、前回の記録から補う
+    previous = store.get_report_state(day.isoformat()) or {}
+    done_titles = [t["title"] for t in todos if t["done"]]
+    moved_titles = list(dict.fromkeys(list(previous.get("moved", [])) + [t["title"] for t in undone]))
+    moved_titles = [t for t in moved_titles if t not in done_titles]
     todays_routines = routines.status(day, scheduled_only=True)
 
     result = llm.generate_json(
@@ -150,22 +159,50 @@ def handle_reflection(pending: dict, reflection_text: str) -> str:
         prompts.REPORT_INSTRUCTIONS.format(manual=instructions.daily_report_manual() or prompts.FALLBACK_DAILY_MANUAL),
         {
             "date": day.isoformat(),
-            "reflection": reflection_text,
-            "todos_done": [t["title"] for t in todos if t["done"]],
-            "todos_moving_to_tomorrow": [t["title"] for t in undone],
+            "diary": fragments,
+            "todos_done": done_titles,
+            "todos_moving_to_tomorrow": moved_titles,
             "routines": [{"id": r["id"], "name": r["name"], "already_done": r["done_on_day"]} for r in todays_routines],
         },
         REPORT_SCHEMA,
     )
-    url = github_client.commit_file(github_client.daily_report_path(day), result["report"], f"日報 {day.isoformat()}")
+    # 整形中に日記が追記されても消えないよう、コミット直前のファイルの日記セクションと組み合わせる
+    url = github_client.update_file(
+        github_client.daily_report_path(day),
+        lambda current: diary.with_report(current, result["report"]),
+        f"日報 {day.isoformat()}",
+    )
+    store.save_report_state(day.isoformat(), len(fragments), moved_titles)
     for todo in undone:
         google_calendar.move_todo(todo["id"], tomorrow)
     known = {r["id"] for r in todays_routines}
     for routine_id in set(result["routines_done"]) & known:
         routines.check(routine_id, day)
+    return url, result, todays_routines
+
+
+def handle_reflection(pending: dict, reflection_text: str, ts: str) -> str:
+    """振り返りの返信をその日の日記に追記してから日報を作る。返信文を返す。"""
+    day = date.fromisoformat(pending["date"])
+    diary.record(diary.clean_slack_text(reflection_text), ts, day)
+    url, result, todays_routines = build_daily_report(day)
     store.clear_reflection_pending()
 
     reply = f"{result['reply']}\n\n日報: {url}"
     if todays_routines:
         reply += f"\n{routines.streak_line(routines.status(day, scheduled_only=True))}"
     return reply
+
+
+def daily_report() -> None:
+    """翌朝の定時実行。前日の日記から日報を作る（振り返りに返信しなかった日や、日報作成後に日記を書き足した日のため）。
+
+    日記の断片がない日と、前回の日報作成から断片が増えていない日は Claude を呼ばない。
+    """
+    day = config.now().date() - timedelta(days=1)
+    count = len(diary.entries(diary.read_section(day)))
+    previous = store.get_report_state(day.isoformat())
+    if count == 0 or (previous and int(previous["fragments"]) >= count):
+        return
+    url, _, _ = build_daily_report(day)
+    print(f"daily report committed: {url}")

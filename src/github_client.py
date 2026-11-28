@@ -123,5 +123,30 @@ def commit_file(path: str, content: str, message: str) -> str:
     return res.json()["content"]["html_url"]
 
 
+def update_file(path: str, transform, message: str, attempts: int = 3) -> str:
+    """今の中身（ファイルがなければ None）を transform に渡し、その戻り値でコミットする。ファイルの URL を返す。
+
+    日記を続けて投稿したときなど、同時に同じファイルを書き換えて競合したら読み直してやり直す。
+    """
+    for attempt in range(attempts):
+        existing = _request("GET", _contents(path))
+        payload = {"message": message}
+        current = None
+        if existing.status_code == 200:
+            data = existing.json()
+            payload["sha"] = data["sha"]
+            current = base64.b64decode(data["content"]).decode("utf-8", errors="replace")
+        elif existing.status_code != 404:
+            existing.raise_for_status()
+        payload["content"] = base64.b64encode(transform(current).encode()).decode()
+        res = _request("PUT", _contents(path), json=payload)
+        # 409: sha が古い（他の処理が先に更新した） / 422: 新規作成のつもりが先に作られていた
+        if res.status_code in (409, 422) and attempt < attempts - 1:
+            continue
+        res.raise_for_status()
+        return res.json()["content"]["html_url"]
+    raise RuntimeError("unreachable")
+
+
 def daily_report_path(day: date) -> str:
     return f"daily/{day:%Y}/{day:%m}/{day.isoformat()}.md"

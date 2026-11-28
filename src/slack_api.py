@@ -61,6 +61,10 @@ def update_message(channel: str, ts: str, text: str) -> None:
     _call("chat.update", {"channel": channel, "ts": ts, **_markdown_payload(text)})
 
 
+def add_reaction(channel: str, ts: str, name: str) -> None:
+    _call("reactions.add", {"channel": channel, "timestamp": ts, "name": name})
+
+
 def open_owner_dm() -> str:
     """オーナーとの DM チャンネル ID を返す（週次料金レポートなどの投稿先）。"""
     res = _call("conversations.open", {"users": config.secret("slack_owner_user_id")})
@@ -70,3 +74,8 @@ def open_owner_dm() -> str:
 def post_channel() -> str:
     """朝のブリーフィング・夜の振り返りの投稿先。SSM の slack_post_channel_id がなければオーナーとの DM。"""
     return config.optional("slack_post_channel_id") or open_owner_dm()
+
+
+def diary_channel() -> str | None:
+    """日記チャンネル（SSM の slack_diary_channel_id）。未設定なら日記機能は使わない。"""
+    return config.optional("slack_diary_channel_id")

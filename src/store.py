@@ -9,6 +9,7 @@
   ROUTINE          / <routine_id>         日課の定義（名前・曜日）
   ROUTINELOG#<id>  / <YYYY-MM-DD>         日課を達成した日（連続日数の計算用）
   NUDGE            / <ISO 日時>             ToDo の状況を見て送った声かけ（7 日で失効）
+  REPORT           / <YYYY-MM-DD>         日報を作ったときの日記の断片数と翌日に移した ToDo（30 日で失効）
 """
 
 import time
@@ -175,3 +176,14 @@ def save_nudge(at: str, message: str) -> None:
 def nudges_since(since: str) -> list[dict]:
     res = _table.query(KeyConditionExpression=Key("pk").eq("NUDGE") & Key("sk").gte(since))
     return [{"at": item["sk"], "message": item["message"]} for item in res["Items"]]
+
+
+# ---------- 日報 ----------
+
+
+def save_report_state(date: str, fragments: int, moved: list[str]) -> None:
+    _table.put_item(Item={"pk": "REPORT", "sk": date, "fragments": fragments, "moved": moved, "ttl": _ttl(30)})
+
+
+def get_report_state(date: str) -> dict | None:
+    return _table.get_item(Key={"pk": "REPORT", "sk": date}).get("Item")
