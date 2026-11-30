@@ -4,10 +4,11 @@ secretary.md はシステムプロンプトの先頭に入れる。キャラク�
 取得結果はコンテナ内でキャッシュし、REFRESH_SECONDS ごとに取り直す（内容が同じならプロンプトキャッシュも効いたまま）。
 取得に失敗したときは prompts.FALLBACK_CHARACTER で動き続ける。
 
-先頭のフロントマターで使うモデルを変えられる（書かなければ config.MODEL）。フロントマターはプロンプトには入れない。
+先頭のフロントマターで使うモデルと ToDo 一覧を送る時刻を変えられる。フロントマターはプロンプトには入れない。
 
     ---
-    model: claude-sonnet-5-5
+    model: claude-sonnet-5-5        # 書かなければ config.MODEL
+    todo_list_hours: [12, 18, 20]   # 書かなければ DEFAULT_TODO_LIST_HOURS（JST の時。0〜23）
     ---
 """
 
@@ -23,11 +24,12 @@ SECRETARY_PATH = "secretary.md"
 MANUAL_DIR = "manuals"
 REFRESH_SECONDS = 60 * 60  # 取得に成功したら 1 時間は使い回す
 RETRY_SECONDS = 5 * 60  # 失敗したら 5 分は最低限のプロンプトで動く
+DEFAULT_TODO_LIST_HOURS = (12, 18, 20)
 MANUAL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_\-]*(\.md)?$")
 
 FRONTMATTER = re.compile(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
 
-_cache: dict = {"prompt": None, "model": None, "expires": 0.0}
+_cache: dict = {"prompt": None, "model": None, "todo_list_hours": None, "expires": 0.0}
 
 
 def _load_secretary_md() -> str | None:
@@ -59,6 +61,21 @@ def _model_from(meta: dict[str, str]) -> str | None:
     return model or None
 
 
+def _todo_list_hours_from(meta: dict[str, str]) -> tuple[int, ...] | None:
+    """「[12, 18, 20]」や「12, 18, 20」を時のタプルにする。読めない値なら None（既定値を使う）。"""
+    raw = meta.get("todo_list_hours")
+    if raw is None:
+        return None
+    try:
+        hours = tuple(sorted({int(h) for h in raw.strip().strip("[]").split(",") if h.strip()}))
+    except ValueError:
+        hours = None
+    if hours is None or any(not 0 <= h <= 23 for h in hours):
+        print(f"{SECRETARY_PATH}: todo_list_hours {raw!r} が読めないので既定の {list(DEFAULT_TODO_LIST_HOURS)} にします")
+        return None
+    return hours  # [] と書けば一覧を送らない
+
+
 def _refresh() -> None:
     now = time.time()
     if _cache["prompt"] is not None and now < _cache["expires"]:
@@ -68,6 +85,7 @@ def _refresh() -> None:
         meta, body = _split_frontmatter(secretary)
         _cache["prompt"] = f"{body}\n\n{prompts.TOOL_GUIDE}"
         _cache["model"] = _model_from(meta)
+        _cache["todo_list_hours"] = _todo_list_hours_from(meta)
         _cache["expires"] = now + REFRESH_SECONDS
     else:
         # 前回取れた内容があればそちらを使い続ける
@@ -86,6 +104,13 @@ def model() -> str:
     """使うモデル。secretary.md の model があればそれ、なければ config.MODEL。"""
     _refresh()
     return _cache["model"] or config.MODEL
+
+
+def todo_list_hours() -> tuple[int, ...]:
+    """今日の ToDo 一覧を送る時（JST）。secretary.md の todo_list_hours があればそれ、なければ既定値。"""
+    _refresh()
+    hours = _cache["todo_list_hours"]
+    return DEFAULT_TODO_LIST_HOURS if hours is None else hours
 
 
 def read_manual(name: str) -> str:

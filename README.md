@@ -17,7 +17,7 @@ Google カレンダーの ToDo と GitHub の Issue を管理し、朝と夜に�
 | 日記 | 日記チャンネル（任意）に投稿すると、その日の日報ファイル末尾の `## 日記` に `- 14:20 本文` の形で追記し、✅ リアクションを付ける（返信なし・Claude は呼ばない） |
 | 夜 22:00 | 振り返りを促す投稿（朝と同じ投稿先）。スレッドで返信すると日記に追記し、その日の日記と ToDo の状況から日報を作って GitHub にコミットし、未完了の ToDo を翌日に移す |
 | 朝 5:00 | 前日の日記から日報を作る（振り返りに返信しなかった日や、日報を作った後に日記を書き足した日だけ。断片が増えていなければ何もしない） |
-| 12・15・18・20時 | ToDo のたまり具合と労力（ToDo の説明欄の「労力: 小/中/大」、なければ件名から推定）を見て、必要なときだけ DM で声をかける。順調なときは何も送らない |
+| 12・18・20時 | 今日の未完了 ToDo の一覧（件名・労力・メモの「締切:」行）と持ち越し分を DM に送る（Claude は使わない）。時刻は secretary.md のフロントマター `todo_list_hours` で変更できる。未完了がなければ送らず、その日に完了したものがあれば「今日のToDoは全部終わったよ」を 1 回だけ送る |
 | 日曜 21:00 | 1週間分の Claude API 料金の目安（用途別・モデル別、先週との比較、月額の見込み）を DM に投稿 |
 
 ## 仕組み
@@ -248,6 +248,7 @@ sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file event
 sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file events/evening.json
 sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file events/weekly_cost.json
 sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file events/daily_report.json
+sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file events/todo_list.json   # todo_list_hours 以外の時刻に実行すると何もしない
 ```
 
 夜の投稿にスレッドで返信すると、返信が日記に追記されて日報がコミットされ、未完了の ToDo が翌日に移ります。スレッドの外に書いたことは通常の依頼として扱われます。
@@ -273,8 +274,9 @@ sam logs --stack-name ai-secretary --tail
 
 - **秘書のキャラクターや学習の方向性**：`src/prompts.py` を編集して `sam build; sam deploy` します。
 - **通知の時刻**：`template.yaml` の `ScheduleExpression`（`cron(分 時 日 月 曜日 年)`、時刻は日本時間）を変えます。
+- **ToDo 一覧を送る時刻**：秘書用リポジトリの `secretary.md` のフロントマターに `todo_list_hours: [12, 18, 20]` のように時（日本時間、0〜23）を書きます（最大 1 時間で反映、デプロイ不要）。書かなければ 12・18・20 時、`[]` なら送りません。
 - **Claude に渡す会話の件数**：`sam deploy --parameter-overrides HistoryLimit=30`
-- **Claude のモデル**：会話・朝のブリーフィング・日報作成・声かけのすべてで同じモデルを使います。
+- **Claude のモデル**：会話・朝のブリーフィング・日報作成のすべてで同じモデルを使います（ToDo 一覧は Claude を使いません）。
   秘書用リポジトリの `secretary.md` の先頭に次のように書くとそのモデルになり（最大 1 時間で反映、デプロイ不要）、書かなければ `Model`（デフォルト `claude-haiku-5-5`）です。
   使えるのは `src/usage.py` の料金表にあるモデルだけです。
   ```markdown

@@ -9,7 +9,7 @@
 sam build                 # Python 3.12 が必要（無ければ sam build --use-container）
 sam deploy                # samconfig.toml の設定でデプロイ（region: ap-southeast-2, stack: ai-secretary）
 sam logs --stack-name ai-secretary --tail
-sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file events/morning.json   # evening / weekly_cost / daily_report も同様
+sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file events/morning.json   # evening / weekly_cost / daily_report / todo_list も同様
 ```
 
 テストやリンターはない。動作確認はデプロイして Slack で話しかけるか、`sam remote invoke` で行う。
@@ -19,7 +19,7 @@ sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file event
 - **Lambda は 1 つで 3 役**（`src/app.py` の `handler` が振り分け）
   1. 受付：Function URL 経由の Slack イベント → 署名検証 → `store.claim_event` で重複排除 → 自分自身を非同期 invoke → 即 200
   2. ワーカー：`{"type": "slack_event"}` を受けて Claude で返答し、プレースホルダ「💭 考え中…」を書き換える
-  3. 定時ジョブ：`{"job": "morning" | "evening" | "weekly_cost" | "nudge" | "daily_report"}` → `jobs.py` の同名関数
+  3. 定時ジョブ：`{"job": "morning" | "evening" | "weekly_cost" | "todo_list" | "daily_report"}` → `jobs.py` の同名関数
 - **受付モードでは重い import をしない**（`anthropic`, `google` など）。Slack の 3 秒ルールに間に合わせるため、`llm` / `jobs` は関数内で遅延 import している。新しい依存を追加するときもこの方針を守る。
 - 自己呼び出しのため関数名は `${StackName}-secretary` に固定している（`!GetAtt` は循環参照になる）。
 - 非同期実行・Scheduler ともにリトライ 0（二重返信防止）。
@@ -33,7 +33,7 @@ sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file event
 | `tools.py` | Claude に渡すツール定義 `TOOLS` と `execute()`。ツールを足すときは定義と `_run` の分岐の両方を追加 |
 | `instructions.py` | 秘書用リポジトリの `secretary.md` を取得してシステムプロンプトを組み立てる（コンテナ内で 1 時間キャッシュ、失敗時は `prompts.FALLBACK_CHARACTER`）。`read_manual` で `manuals/` 直下だけを読む |
 | `prompts.py` | ツールの使い方（`TOOL_GUIDE`）と朝/夜/日報の定時ジョブの指示だけ。ユーザーが頻繁に手で調整するファイル |
-| `jobs.py` | 朝のブリーフィング、夜の振り返り投稿、日記→日報の整形（`build_daily_report`。振り返り返信時と翌朝 5:00 の `daily_report`）＋未完了 ToDo 翌日移動、週次料金レポート |
+| `jobs.py` | 朝のブリーフィング、夜の振り返り投稿、日中の ToDo 一覧、日記→日報の整形（`build_daily_report`。振り返り返信時と翌朝 5:00 の `daily_report`）＋未完了 ToDo 翌日移動、週次料金レポート |
 | `diary.py` | 日記チャンネルの投稿を日報ファイル末尾の `## 日記` に追記、日記セクションの分割・差し替え |
 | `store.py` | DynamoDB 単一テーブル（pk/sk）。キー設計は docstring 参照 |
 | `usage.py` | 料金表 `PRICES` とコスト計算。モデルを追加・変更したら料金表も更新する |
@@ -42,15 +42,16 @@ sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file event
 
 ## 決まりごと・注意点
 
-- モデル：会話・定時ジョブとも同じ 1 つ。`secretary.md` のフロントマター `model:` が最優先（`instructions.model()`、`usage.PRICES` にあるものだけ）、なければ環境変数 `MODEL`（既定 `claude-haiku-5-5`）。既定値を変えるときは `samconfig.toml` の `parameter_overrides` と `template.yaml`・`config.py` を揃える。フロントマターはシステムプロンプトには入れない。
+- モデル：会話・定時ジョブ（Claude を使うもの）とも同じ 1 つ。`secretary.md` のフロントマター `model:` が最優先（`instructions.model()`、`usage.PRICES` にあるものだけ）、なければ環境変数 `MODEL`（既定 `claude-haiku-5-5`）。既定値を変えるときは `samconfig.toml` の `parameter_overrides` と `template.yaml`・`config.py` を揃える。フロントマターはシステムプロンプトには入れない。
 - サーバー側フォールバック（`fallbacks: "default"`）は `llm.FALLBACK_MODELS` に含まれるモデルのみ。Haiku は非対応。
 - ToDo は「ToDo」カレンダーの終日予定。完了は件名先頭の `✅ ` で表す。タイトル・メモの変更は `update_todo`（完了マークは保つ）で、削除→作り直しはしない。
 - 予定の通知は `add_event` / `update_event` の `reminders`（`at`＝通知日時 か `minutes_before`）で `reminders.overrides`（popup）に変換する。
   API には「開始の何分前」で保存されるので、予定を動かすと通知も一緒にずれる。省略時は add＝カレンダー既定、update＝変更なし。
 - ToDo の労力（小/中/大）は説明欄の `労力: 大` の行で表し、`_to_todo` では `effort` に分けて `notes` からは除く。`update_todo` でメモを変えても労力は保つ。
-- 朝のブリーフィングと夜の振り返りの投稿先は `slack_api.post_channel()`（SSM の `slack_post_channel_id`、なければ DM）。週次料金レポートと声かけは常に DM。
+- 朝のブリーフィングと夜の振り返りの投稿先は `slack_api.post_channel()`（SSM の `slack_post_channel_id`、なければ DM）。週次料金レポートと ToDo 一覧は常に DM。
   チャンネルでは `message.channels` を購読していても、振り返りスレッドへのメンションなし返信だけを受け付ける（`app._should_handle`）。
-- 声かけ（`jobs.nudge`、12・15・18・20 時）は未完了 ToDo がなければ Claude を呼ばない。送るかどうかは `prompts.NUDGE_INSTRUCTIONS` で Claude が判断し、送ったものは DM の会話履歴にも残す。
+- ToDo 一覧（`jobs.todo_list`）は毎時起動し、`secretary.md` のフロントマター `todo_list_hours`（`instructions.todo_list_hours()`、既定 [12, 18, 20]）の時だけ今日の未完了 ToDo を DM に送る。Claude は呼ばずコードで組み立てる（`build_todo_list`）。
+  持ち越しは前日以前の未完了 ToDo と、`CARRIED/<date>` に記録した id（朝の持ち越し・日報作成時の翌日移動で記録）。未完了 0 件なら送らず、1 件でも完了していれば「全部終わったよ」を 1 日 1 回だけ送る。送ったものは DM の会話履歴にも残す。
 - Issue の期限は本文の `due: YYYY-MM-DD` 行で表す（`github_client.DUE_PATTERN`）。
 - 日報のパスは `daily/YYYY/MM/YYYY-MM-DD.md`（秘書用の別リポジトリ側）。
 - 日記：日記チャンネル（SSM の `slack_diary_channel_id`）への投稿は、ワーカーで日報ファイル末尾の `## 日記` に `- HH:MM 本文` を追記して ✅ リアクションを付けるだけ（返信なし・Claude は呼ばない・会話履歴にも残さない）。日付は投稿時刻の JST。

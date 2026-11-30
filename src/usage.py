@@ -26,7 +26,8 @@ CACHE_WRITE_RATE = 1.25
 HAIKU_LONG_PROMPT = 100_000
 HAIKU_LONG_PRICES = (0.50, 2.50)
 
-PURPOSE_LABELS = {"chat": "会話", "morning": "朝のブリーフィング", "report": "日報作成", "nudge": "声かけ"}
+# nudge は以前の LLM による声かけ（今は使っていない。過去 90 日の記録が残っている間の表示用）
+PURPOSE_LABELS = {"chat": "会話", "morning": "朝のブリーフィング", "report": "日報作成", "nudge": "声かけ（旧）"}
 
 
 def record(purpose: str, response) -> None:

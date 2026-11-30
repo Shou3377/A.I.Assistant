@@ -1,5 +1,6 @@
 """定時ジョブ（朝のブリーフィング・夜の振り返り・翌朝の日報作成など）と、振り返りへの返信の処理。"""
 
+import re
 from datetime import date, timedelta
 
 import config
@@ -59,6 +60,8 @@ def morning() -> None:
     today = config.now().date()
     # 前日以前に完了しなかった ToDo を今日に持ち越す（夜の振り返りに返信しなかった日の取りこぼし対策）
     carried = _safe("ToDo持ち越し", google_calendar.roll_over_undone, today, today)
+    if isinstance(carried, list):
+        _safe("持ち越しの記録", store.add_carried_todos, today.isoformat(), [t["id"] for t in carried])
     data = {
         "today": f"{today.isoformat()} ({'月火水木金土日'[today.weekday()]})",
         "schedule": _safe("予定", google_calendar.list_schedule, today, today),
@@ -74,50 +77,74 @@ def morning() -> None:
     store.save_theme(today.isoformat(), result["learning_theme"])
 
 
-NUDGE_LOOKAHEAD_DAYS = 7
+# 今日の ToDo 一覧（todo_list）。LLM は使わずにコードで組み立てる
 
-NUDGE_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "send": {"type": "boolean"},
-        "message": {"type": "string"},
-        "reason": {"type": "string"},
-    },
-    "required": ["send", "message", "reason"],
-    "additionalProperties": False,
-}
+STALE_LOOKBACK_DAYS = 14
+# ToDo のメモに「締切: 12/3 17:00」のような行があれば一覧に併記する
+DEADLINE_PATTERN = re.compile(r"^\s*(?:締切|締め切り|期限)\s*[:：]\s*(.+?)\s*$", re.MULTILINE)
+ALL_DONE_MESSAGE = "今日のToDoは全部終わったよ"
 
 
-def nudge() -> None:
-    """ToDo のたまり具合と労力を見て、必要なときだけオーナーに DM で声をかける。"""
+def _md(iso: str) -> str:
+    d = date.fromisoformat(iso)
+    return f"{d.month}/{d.day}"
+
+
+def _todo_line(todo: dict, today: date) -> str:
+    line = f"- {todo['title']}"
+    if todo["effort"]:
+        line += f"（労力：{todo['effort']}）"
+    extras = []
+    match = DEADLINE_PATTERN.search(todo["notes"])
+    if match:
+        extras.append(f"締切：{match.group(1)}")
+    if todo["date"] < today.isoformat():
+        extras.append(f"{_md(todo['date'])}から")
+    if extras:
+        line += " " + "、".join(extras)
+    return line
+
+
+def build_todo_list(today: date) -> str | None:
+    """今日の未完了 ToDo の一覧。未完了がなければ、今日1件でも完了していれば ALL_DONE_MESSAGE、なければ None。"""
+    todos_today = google_calendar.list_todos(today, today)
+    # 朝の持ち越しが失敗した日などに、前日以前のまま残っている未完了 ToDo
+    stale = google_calendar.list_todos(
+        today - timedelta(days=STALE_LOOKBACK_DAYS), today - timedelta(days=1), include_done=False
+    )
+    carried_ids = _safe("持ち越しの記録", store.carried_todo_ids, today.isoformat())
+    if not isinstance(carried_ids, set):
+        carried_ids = set()
+
+    undone = [t for t in todos_today if not t["done"]]
+    fresh = [t for t in undone if t["id"] not in carried_ids]
+    carried = sorted(stale, key=lambda t: t["date"]) + [t for t in undone if t["id"] in carried_ids]
+    if not fresh and not carried:
+        return ALL_DONE_MESSAGE if any(t["done"] for t in todos_today) else None
+
+    lines = [f"**今日のToDo（残り{len(fresh) + len(carried)}件）**"]
+    lines += [_todo_line(t, today) for t in fresh] or ["- なし"]
+    if carried:
+        lines += ["", "**持ち越し**"] + [_todo_line(t, today) for t in carried]
+    return "\n".join(lines)
+
+
+def todo_list() -> None:
+    """毎時起動し、secretary.md の todo_list_hours に入っている時だけ今日の未完了 ToDo の一覧を DM に送る。"""
     now = config.now()
-    today = now.date()
-    upcoming = google_calendar.list_todos(today, today + timedelta(days=NUDGE_LOOKAHEAD_DAYS), include_done=False)
-    if not upcoming:  # 未完了の ToDo がなければ Claude を呼ばずに終わる
+    if now.hour not in instructions.todo_list_hours():
         return
-    data = {
-        "now": f"{now:%Y-%m-%d (%a) %H:%M}",
-        "todos_today": [t for t in upcoming if t["date"] == today.isoformat()],
-        "todos_done_today": [t["title"] for t in google_calendar.list_todos(today, today) if t["done"]],
-        "todos_next_days": [t for t in upcoming if t["date"] != today.isoformat()],
-        "schedule_today": _safe("予定", google_calendar.list_schedule, today, today),
-        "issues_due_soon": _safe("Issue", github_client.issues_due_within, today, ISSUE_DUE_DAYS),
-        "routines_not_done_today": _safe("日課", _routines_not_done, today),
-        "nudges_sent_today": _safe("声かけ履歴", store.nudges_since, today.isoformat()),
-    }
-    result = llm.generate_json("nudge", prompts.NUDGE_INSTRUCTIONS, data, NUDGE_SCHEMA)
-    print(f"nudge send={result['send']} reason={result['reason']}")
-    if not result["send"] or not result["message"].strip():
+    today = now.date()
+    text = build_todo_list(today)
+    if text is None:
+        return
+    # 「全部終わったよ」は 1 日 1 回だけ（その後の時刻に何度も送らない）
+    if text == ALL_DONE_MESSAGE and not store.mark_all_done_notified(today.isoformat()):
         return
     channel = slack_api.open_owner_dm()
-    slack_api.post_message(channel, result["message"])
-    store.save_nudge(now.isoformat(), result["message"])
+    slack_api.post_message(channel, text)
     # 返信したときに Iza が何の話か分かるよう、DM の会話履歴にも残す
-    store.append_message(channel, "assistant", result["message"])
-
-
-def _routines_not_done(today: date) -> list[str]:
-    return [r["name"] for r in routines.status(today, scheduled_only=True) if not r["done_on_day"]]
+    store.append_message(channel, "assistant", text)
 
 
 def weekly_cost() -> None:
@@ -175,6 +202,7 @@ def build_daily_report(day: date) -> tuple[str, dict, list[dict]]:
     store.save_report_state(day.isoformat(), len(fragments), moved_titles)
     for todo in undone:
         google_calendar.move_todo(todo["id"], tomorrow)
+    store.add_carried_todos(tomorrow.isoformat(), [t["id"] for t in undone])
     known = {r["id"] for r in todays_routines}
     for routine_id in set(result["routines_done"]) & known:
         routines.check(routine_id, day)

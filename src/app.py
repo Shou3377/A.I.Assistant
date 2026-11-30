@@ -2,7 +2,7 @@
 
 1. 受付モード   : Lambda Function URL 経由の Slack イベント。署名検証して自分を非同期で呼び、即 200 を返す
 2. ワーカーモード: 受付モードからの非同期呼び出し。Claude で返答を作って Slack に投稿する
-3. 定時ジョブ   : EventBridge Scheduler からの {"job": "morning" | "evening" | "weekly_cost" | "nudge" | "daily_report"}
+3. 定時ジョブ   : EventBridge Scheduler からの {"job": "morning" | "evening" | "weekly_cost" | "todo_list" | "daily_report"}
 
 日記チャンネル（SSM の slack_diary_channel_id）への投稿は、ワーカーモードで日報ファイルに追記するだけで Claude は呼ばない。
 
@@ -32,7 +32,7 @@ def handler(event, context):
         return receive(event)
     if event.get("type") == "slack_event":
         return process_slack_event(event["event"])
-    if event.get("job") in ("morning", "evening", "weekly_cost", "nudge", "daily_report"):
+    if event.get("job") in ("morning", "evening", "weekly_cost", "todo_list", "daily_report"):
         import jobs
 
         getattr(jobs, event["job"])()

@@ -83,12 +83,13 @@ Resources:
             Input: '{"job": "daily_report"}'
             RetryPolicy:
               MaximumRetryAttempts: 0
-        TodoNudge:
+        TodoList:
+          # 毎時起動し、secretary.md の todo_list_hours に入っている時だけ今日の ToDo 一覧を DM に送る
           Type: ScheduleV2
           Properties:
-            ScheduleExpression: cron(0 12,15,18,20 * * ? *)
+            ScheduleExpression: cron(0 * * * ? *)
             ScheduleExpressionTimezone: Asia/Tokyo
-            Input: '{"job": "nudge"}'
+            Input: '{"job": "todo_list"}'
             RetryPolicy:
               MaximumRetryAttempts: 0
         WeeklyCostReport:

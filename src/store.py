@@ -8,7 +8,8 @@
   USAGE            / <ISO 日時>#<id>      Claude API の使用量（90 日で失効）
   ROUTINE          / <routine_id>         日課の定義（名前・曜日）
   ROUTINELOG#<id>  / <YYYY-MM-DD>         日課を達成した日（連続日数の計算用）
-  NUDGE            / <ISO 日時>             ToDo の状況を見て送った声かけ（7 日で失効）
+  CARRIED          / <YYYY-MM-DD>         その日に持ち越してきた ToDo の id（7 日で失効）
+  TODOLIST         / <YYYY-MM-DD>         「今日のToDoは全部終わったよ」を送った日（2 日で失効）
   REPORT           / <YYYY-MM-DD>         日報を作ったときの日記の断片数と翌日に移した ToDo（30 日で失効）
 """
 
@@ -166,16 +167,38 @@ def routine_done_dates(routine_id: str, since: str = "0000-00-00") -> set[str]:
         kwargs["ExclusiveStartKey"] = res["LastEvaluatedKey"]
 
 
-# ---------- 声かけ ----------
+# ---------- ToDo 一覧 ----------
 
 
-def save_nudge(at: str, message: str) -> None:
-    _table.put_item(Item={"pk": "NUDGE", "sk": at, "message": message, "ttl": _ttl(7)})
+def add_carried_todos(date: str, todo_ids: list[str]) -> None:
+    """date の日に持ち越してきた ToDo の id を追加する（朝の持ち越しと日報作成時の翌日移動から呼ぶ）。"""
+    if not todo_ids:
+        return
+    _table.update_item(
+        Key={"pk": "CARRIED", "sk": date},
+        UpdateExpression="ADD ids :ids SET #ttl = :ttl",
+        ExpressionAttributeNames={"#ttl": "ttl"},
+        ExpressionAttributeValues={":ids": set(todo_ids), ":ttl": _ttl(7)},
+    )
 
 
-def nudges_since(since: str) -> list[dict]:
-    res = _table.query(KeyConditionExpression=Key("pk").eq("NUDGE") & Key("sk").gte(since))
-    return [{"at": item["sk"], "message": item["message"]} for item in res["Items"]]
+def carried_todo_ids(date: str) -> set[str]:
+    item = _table.get_item(Key={"pk": "CARRIED", "sk": date}).get("Item")
+    return set(item["ids"]) if item else set()
+
+
+def mark_all_done_notified(date: str) -> bool:
+    """その日はじめてなら記録して True、すでに送っていれば False。"""
+    try:
+        _table.put_item(
+            Item={"pk": "TODOLIST", "sk": date, "ttl": _ttl(2)},
+            ConditionExpression="attribute_not_exists(pk)",
+        )
+        return True
+    except ClientError as e:
+        if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            return False
+        raise
 
 
 # ---------- 日報 ----------
