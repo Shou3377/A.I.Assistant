@@ -18,6 +18,7 @@ Google カレンダーの ToDo と GitHub の Issue を管理し、朝と夜に�
 | 夜 22:00 | 振り返りを促す投稿（朝と同じ投稿先）。スレッドで返信すると日記に追記し、その日の日記と ToDo の状況から日報を作って GitHub にコミットし、未完了の ToDo を翌日に移す |
 | 朝 5:00 | 前日の日記から日報を作る（振り返りに返信しなかった日や、日報を作った後に日記を書き足した日だけ。断片が増えていなければ何もしない） |
 | 12・18・20時 | 今日の未完了 ToDo の一覧（件名・労力・メモの「締切:」行）と持ち越し分を DM に送る（Claude は使わない）。時刻は secretary.md のフロントマター `todo_list_hours` で変更できる。未完了がなければ送らず、その日に完了したものがあれば「今日のToDoは全部終わったよ」を 1 回だけ送る |
+| Gmail 通知 | 受信トレイの「メイン」タブの未読メールを 5 分おきに #gmail-notify へ投稿（差出人・件名・本文の冒頭 200 文字・Gmail へのリンク）。Lambda ではなく Google Apps Script で動く（任意、手順 9） |
 | 日曜 21:00 | 1週間分の Claude API 料金の目安（用途別・モデル別、先週との比較、月額の見込み）を DM に投稿 |
 
 ## 仕組み
@@ -61,6 +62,7 @@ src/
   slack_api.py          Slack API と署名検証
   store.py              DynamoDB（会話履歴・状態）
   config.py             SSM からの設定読み込み
+gas/gmail-notify/       Gmail の新着を #gmail-notify に通知する Google Apps Script（clasp で管理）
 ```
 
 ---
@@ -253,6 +255,42 @@ sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file event
 
 夜の投稿にスレッドで返信すると、返信が日記に追記されて日報がコミットされ、未完了の ToDo が翌日に移ります。スレッドの外に書いたことは通常の依頼として扱われます。
 返信待ちの状態は翌日の昼 12 時ごろまで続きます。
+
+## 9. （任意）Gmail の新着を Slack に通知する
+
+Gmail の確認は Lambda ではなく Google Apps Script（GAS）で行い、Iza のボットトークンで投稿します。
+GAS が自動で用意する Google Cloud プロジェクトを使うので、OAuth 同意画面の「テスト」状態でリフレッシュトークンが 7 日で切れる問題が起きません。
+**プロジェクトの設定で自分の GCP プロジェクトに切り替えないでください**（切り替えると同意画面の制限を受けます）。
+
+1. Slack で通知先のチャンネル（例：#gmail-notify）に `/invite @Iza` します。Bot Token Scopes の `chat:write` が必要です（マニフェストに入っています）。
+2. clasp をインストールしてログインします。https://script.google.com/home/usersettings で **Google Apps Script API** をオンにしておきます。
+   ```powershell
+   npm install -g @google/clasp
+   clasp login
+   ```
+3. スクリプトを作ってコードを送ります。`clasp create` は手元の `appsscript.json` を上書きするので、`git checkout` で戻してから push します。
+   ```powershell
+   cd gas/gmail-notify
+   clasp create --type standalone --title "gmail-notify" --rootDir .
+   git checkout appsscript.json
+   clasp push -f
+   ```
+   `.clasp.json`（scriptId）はコミットしない設定にしています。別の PC では `clasp clone <scriptId> --rootDir .` で取ってきます。
+4. `clasp open-script`（古い clasp なら `clasp open`）でエディタを開き、**プロジェクトの設定** → **スクリプト プロパティ** に次を追加します。
+   | プロパティ | 値 |
+   |---|---|
+   | `SLACK_BOT_TOKEN` | Iza の Bot User OAuth Token（`xoxb-...`。SSM の `slack_bot_token` と同じ） |
+   | `SLACK_CHANNEL_ID` | （任意）投稿先のチャンネル ID。省略時は `C0CMV4J2ZHC`（#gmail-notify） |
+   | `GMAIL_QUERY` | （任意）対象メールの Gmail 検索式。省略時は `in:inbox category:primary is:unread` |
+   | `SNIPPET_LENGTH` | （任意）本文の冒頭を何文字載せるか。省略時は 200、`0` で載せない |
+5. エディタで関数 `testPost` を選んで実行し、権限を承認します。「このアプリは Google で確認されていません」と出たら **詳細** → **gmail-notify（安全ではないページ）に移動** で進みます（自分のスクリプトなので問題ありません）。
+   チャンネルにテスト投稿が出れば OK です。`not_in_channel` エラーなら手順 1 の招待を確認します。
+6. 関数 `setup` を実行します。`notified` ラベルと 5 分おきのトリガーを作り、いま溜まっている未読は通知せずに通知済みとして記録します。止めるときは `teardown` を実行します。
+
+- 通知したメールのスレッドには Gmail の `notified` ラベルが付きます。二重通知の防止はメッセージ単位で行うので、通知済みスレッドへの返信もちゃんと届きます。
+- 通知前に既読にしたメールは通知されません。
+- 投稿にはメッセージのメタデータ（`event_type: gmail_message`、Gmail のメッセージ ID など）を付けています。Iza がこの投稿を処理する機能を足すときに使えます。
+- 実行が失敗し続けると、Google から失敗通知のメールが届きます。実行ログはエディタの **実行数** で見られます。
 
 ## ログの見方・困ったとき
 

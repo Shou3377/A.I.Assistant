@@ -1,0 +1,2 @@
+# clasp create / clone で作られる。scriptId は秘密ではないが、人ごとに違うのでコミットしない
+.clasp.json

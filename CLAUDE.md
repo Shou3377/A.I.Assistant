@@ -38,6 +38,7 @@ sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file event
 | `store.py` | DynamoDB 単一テーブル（pk/sk）。キー設計は docstring 参照 |
 | `usage.py` | 料金表 `PRICES` とコスト計算。モデルを追加・変更したら料金表も更新する |
 | `config.py` | 秘密情報は全部 SSM（`/ai-secretary/*`）から一括取得しコンテナ内でキャッシュ。環境変数でモデル等を設定 |
+| `gas/gmail-notify/Code.js` | Gmail の新着を #gmail-notify に投稿する Google Apps Script（Lambda とは別。clasp で push） |
 | `google_calendar.py` / `github_client.py` / `slack_api.py` | 外部 API の薄いラッパー（`requests` 直叩き。SDK は使っていない） |
 
 ## 決まりごと・注意点
@@ -65,5 +66,8 @@ sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file event
 - Bot が出す文字列（固定文・プロンプト例を含む）に絵文字を入れない（secretary.md の方針）。ToDo の完了マーク `✅ ` はカレンダー上のデータなので例外。
 - 返答は短く（コスト対策）。操作の報告だけにし、頼まれていない ToDo・予定の一覧を並べ直さない（secretary.md の返答テンプレート＋`TOOL_GUIDE`）。
 - タイムゾーンは Asia/Tokyo（`config.now()` を使う）。深夜 0:00〜5:00 の「今日」「明日」は登録前に日付を確認させる（`prompts.TOOL_GUIDE`）。
+- Gmail 通知は Lambda ではなく GAS（`gas/gmail-notify/`）。GAS 既定の GCP プロジェクトを使うこと（自前の GCP プロジェクトに紐づけると OAuth 同意画面のテスト状態の 7 日制限を受ける）。
+  二重通知の防止はメッセージ ID（スクリプトプロパティ `NOTIFIED_IDS`）で行い、`notified` ラベルは目印だけ（スレッド単位なので除外条件に使うと返信を取りこぼす）。
+  投稿のメタデータ `event_type: gmail_message` に Gmail のメッセージ ID を入れてあり、将来 Iza 側で投稿を処理するときに使う。ボットトークンはスクリプトプロパティ `SLACK_BOT_TOKEN`。
 - コメント・docstring・ユーザー向けメッセージは日本語。
 - Google サービスアカウント鍵や `.env` は絶対にコミットしない。コミットするときはセキュリティ面を再確認する．
