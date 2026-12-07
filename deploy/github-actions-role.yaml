@@ -8,6 +8,14 @@ Parameters:
     Type: String
     Default: Shou3377/A.I.Assistant
     Description: このロールを使ってよいリポジトリ（owner/name）
+  GitHubOwnerId:
+    Type: String
+    Default: "196877888"
+    Description: リポジトリ所有者の数値 ID（2026-07-15 以降に作られたリポジトリの OIDC sub に入る）
+  GitHubRepoId:
+    Type: String
+    Default: "1451566544"
+    Description: リポジトリの数値 ID（同上。gh api repos/<owner>/<name> の id）
   StackName:
     Type: String
     Default: ai-secretary
@@ -57,7 +65,14 @@ Resources:
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
                 # main ブランチで動くワークフローだけ（PR やほかのブランチからは使えない）
-                token.actions.githubusercontent.com:sub: !Sub "repo:${GitHubRepo}:ref:refs/heads/main"
+                # 2026-07-15 以降に作られた・名前を変えたリポジトリは sub に数値 ID が入る（owner@id/name@id）。
+                # 旧形式（owner/name）も受け付けておく。
+                token.actions.githubusercontent.com:sub:
+                  - !Sub "repo:${GitHubRepo}:ref:refs/heads/main"
+                  - !Sub
+                    - "repo:${Owner}@${GitHubOwnerId}/${Name}@${GitHubRepoId}:ref:refs/heads/main"
+                    - Owner: !Select [0, !Split ["/", !Ref GitHubRepo]]
+                      Name: !Select [1, !Split ["/", !Ref GitHubRepo]]
       Policies:
         - PolicyName: sam-deploy
           PolicyDocument:
