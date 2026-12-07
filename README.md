@@ -195,6 +195,8 @@ aws ssm put-parameter --region $region --type SecureString --name /ai-secretary/
 
 ## 6. デプロイする
 
+> 初回のデプロイは PC から行います。2 回目以降は GitHub Actions で main へのマージ時に自動デプロイできます（準備は [deploy/README.md](deploy/README.md)）。
+
 このリポジトリのフォルダで次を実行します。
 
 ```powershell
