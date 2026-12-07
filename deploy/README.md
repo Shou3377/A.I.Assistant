@@ -59,10 +59,14 @@ ARN は秘密情報ではないので Secrets ではなく Variables で構い�
 
 `template.yaml` に新しい種類の AWS リソース（SQS や S3 バケットなど）を足すと、権限不足でデプロイが失敗します。そのときは `deploy/github-actions-role.yaml` に権限を足し、手順 1 と同じスタックを更新してください（ロールは自分自身の権限を変えられないようにしてあるので、更新はコンソールか PC から行います）。
 
+## ロールのテンプレートを更新するとき
+
+CloudFormation → `ai-secretary-github-deploy` を選ぶ → **更新** → **既存テンプレートを置き換える** → 新しい `deploy/github-actions-role.yaml` をアップロード → パラメータはそのまま進めて送信。
+
 ## うまくいかないとき
 
 | 症状 | 確認すること |
 |---|---|
-| `Could not assume role` / `Not authorized to perform sts:AssumeRoleWithWebIdentity` | Variables の `AWS_DEPLOY_ROLE_ARN` が正しいか。`main` 以外のブランチから手動実行していないか |
+| `Could not assume role` / `Not authorized to perform sts:AssumeRoleWithWebIdentity` | Variables の `AWS_DEPLOY_ROLE_ARN` が正しいか。`main` 以外のブランチから手動実行していないか。リポジトリを作り直した・名前を変えたときは、テンプレートの `GitHubOwnerId` / `GitHubRepoId`（`gh api repos/<owner>/<name>` の `owner.id` と `id`）を合わせる |
 | `AccessDenied`（`cloudformation` / `iam` / `lambda` など） | 上の「ロールの権限について」。エラーに出ている操作をロールに足す |
 | `Credentials could not be loaded` | ワークフローの `permissions: id-token: write` が消えていないか |
