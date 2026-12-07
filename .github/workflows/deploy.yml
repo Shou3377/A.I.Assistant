@@ -1,0 +1,79 @@
+# main にマージされたら sam build && sam deploy する。
+# AWS の認証は OIDC（deploy/github-actions-role.yaml のロール）。長期のアクセスキーは置かない。
+# 初回の準備は deploy/README.md を参照。
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "template.yaml"
+      - "samconfig.toml"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch: # Actions 画面から手動でも実行できる（main を選ぶこと）
+
+# 2 つのデプロイが同時に走らないようにする（後から来た方は前の完了を待つ）
+concurrency:
+  group: deploy-ai-secretary
+  cancel-in-progress: false
+
+permissions:
+  id-token: write # OIDC トークンの発行に必要
+  contents: read
+
+env:
+  AWS_REGION: ap-southeast-2
+  SSM_PREFIX: /ai-secretary
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - uses: aws-actions/setup-sam@v2
+        with:
+          use-installer: true
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: sam build
+        run: sam build
+
+      - name: sam deploy
+        # samconfig.toml の設定を使い、CI では変更確認の待ちを省く
+        run: sam deploy --no-confirm-changeset --no-fail-on-empty-changeset
+
+      - name: 失敗を Slack に通知
+        if: failure()
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          set -euo pipefail
+          params=$(aws ssm get-parameters --with-decryption \
+            --names "$SSM_PREFIX/slack_bot_token" "$SSM_PREFIX/slack_owner_user_id" \
+            --query 'Parameters[].[Name,Value]' --output json)
+          token=$(jq -r --arg n "$SSM_PREFIX/slack_bot_token" '.[] | select(.[0]==$n) | .[1]' <<<"$params")
+          owner=$(jq -r --arg n "$SSM_PREFIX/slack_owner_user_id" '.[] | select(.[0]==$n) | .[1]' <<<"$params")
+          echo "::add-mask::$token"
+
+          channel=$(curl -sS https://slack.com/api/conversations.open \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json; charset=utf-8" \
+            -d "$(jq -n --arg u "$owner" '{users: $u}')" | jq -r '.channel.id')
+
+          title=$(head -n1 <<<"${COMMIT_MSG:-手動実行}")
+          text=$(printf 'デプロイに失敗したよ。\nコミット: %s\nログ: %s' "$title" "$RUN_URL")
+          curl -sS https://slack.com/api/chat.postMessage \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json; charset=utf-8" \
+            -d "$(jq -n --arg c "$channel" --arg t "$text" '{channel: $c, text: $t}')" \
+            | jq -e '.ok' >/dev/null

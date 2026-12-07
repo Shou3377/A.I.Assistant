@@ -12,6 +12,9 @@ sam logs --stack-name ai-secretary --tail
 sam remote invoke SecretaryFunction --stack-name ai-secretary --event-file events/morning.json   # evening / weekly_cost / daily_report / todo_list も同様
 ```
 
+main への push（PR のマージ）で GitHub Actions が `sam build` → `sam deploy` を自動実行する（`.github/workflows/deploy.yml`、OIDC ロールは `deploy/github-actions-role.yaml`、準備手順は `deploy/README.md`）。
+`template.yaml` に新しい種類の AWS リソースを足すときは、デプロイ用ロールの権限も足す必要がある。
+
 テストやリンターはない。動作確認はデプロイして Slack で話しかけるか、`sam remote invoke` で行う。
 
 ## 構成の要点
