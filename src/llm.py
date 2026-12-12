@@ -13,6 +13,50 @@ import usage
 MAX_TOOL_ROUNDS = 10
 REFUSAL_MESSAGE = "ごめんなさい、その内容にはお答えできませんでした。言い方を変えてもう一度話しかけてみてください。"
 
+# 状態を変えるツール。これが成功した後に API エラーなどで止まったら、済んだ操作として返答に残す
+WRITE_TOOL_LABELS = {
+    "add_todo": "ToDoを追加",
+    "complete_todo": "ToDoを完了",
+    "update_todo": "ToDoを変更",
+    "move_todo": "ToDoを移動",
+    "delete_todo": "ToDoを削除",
+    "add_event": "予定を追加",
+    "update_event": "予定を変更",
+    "delete_event": "予定を削除",
+    "add_routine": "日課を追加",
+    "update_routine": "日課を変更",
+    "delete_routine": "日課を削除",
+    "check_routine": "日課を記録",
+    "create_issue": "Issueを作成",
+    "close_issue": "Issueをクローズ",
+    "commit_daily_report": "日報をコミット",
+}
+
+
+class PartialFailure(Exception):
+    """書き込み系のツールが成功した後に、返答を作り終える前に失敗した。done は済んだ操作の説明。"""
+
+    def __init__(self, done: list[str], cause: Exception):
+        super().__init__(f"{type(cause).__name__}: {cause}")
+        self.done = done
+        self.cause = cause
+
+
+def _describe(name: str, args: dict, content: str) -> str:
+    """済んだ操作を「ToDoを追加: 本を返す」のような 1 行にする。"""
+    detail = None
+    if isinstance(args, dict):
+        detail = args.get("title") or args.get("name") or (f"#{args['number']}" if args.get("number") else None)
+    if not detail:
+        try:
+            result = json.loads(content)
+            if isinstance(result, dict):
+                detail = result.get("title") or result.get("name")
+        except ValueError:
+            pass
+    label = WRITE_TOOL_LABELS[name]
+    return f"{label}: {detail}" if detail else label
+
 
 @lru_cache(maxsize=1)
 def _client() -> anthropic.Anthropic:
@@ -65,7 +109,17 @@ def chat(history: list[dict], user_text: str) -> str:
     now = config.now()
     stamped = f"[現在日時: {now:%Y-%m-%d (%a) %H:%M} 日本時間]\n{user_text}"
     messages = [*history, {"role": "user", "content": stamped}]
+    done: list[str] = []  # 成功した書き込み系ツールの説明
+    try:
+        return _chat_loop(messages, done)
+    except Exception as e:
+        # ToDo の登録などが済んだ後に止まった場合、単なるエラーと区別できるよう済んだ操作を添えて投げ直す
+        if done:
+            raise PartialFailure(done, e) from e
+        raise
 
+
+def _chat_loop(messages: list, done: list[str]) -> str:
     for _ in range(MAX_TOOL_ROUNDS):
         response = _create(
             messages, purpose="chat", effort="medium", tool_defs=tools.TOOLS
@@ -85,6 +139,8 @@ def chat(history: list[dict], user_text: str) -> str:
         for block in response.content:
             if block.type == "tool_use":
                 content, is_error = tools.execute(block.name, block.input)
+                if not is_error and block.name in WRITE_TOOL_LABELS:
+                    done.append(_describe(block.name, block.input, content))
                 results.append(
                     {"type": "tool_result", "tool_use_id": block.id, "content": content, "is_error": is_error}
                 )

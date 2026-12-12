@@ -1,10 +1,12 @@
 """定時ジョブ（朝のブリーフィング・夜の振り返り・翌朝の日報作成など）と、振り返りへの返信の処理。"""
 
 import re
+import traceback
 from datetime import date, timedelta
 
 import config
 import diary
+import errors
 import github_client
 import google_calendar
 import instructions
@@ -213,7 +215,17 @@ def handle_reflection(pending: dict, reflection_text: str, ts: str) -> str:
     """振り返りの返信をその日の日記に追記してから日報を作る。返信文を返す。"""
     day = date.fromisoformat(pending["date"])
     diary.record(diary.clean_slack_text(reflection_text), ts, day)
-    url, result, todays_routines = build_daily_report(day)
+    try:
+        url, result, todays_routines = build_daily_report(day)
+    except Exception as e:
+        traceback.print_exc()
+        # 日記はもう保存できているので、失敗したのは日報づくりだけだと分かるように返す。
+        # 振り返り待ちの状態は残すので、このスレッドにもう一度返信すれば作り直す
+        return (
+            "日記には記録しました。ただ、日報を作る途中でエラーになりました。\n"
+            f"エラー: {errors.describe(e)}\n"
+            "翌朝5:00の定時処理でもう一度作ります（このスレッドにもう一度返信しても作り直します）。"
+        )
     store.clear_reflection_pending()
 
     reply = f"{result['reply']}\n\n日報: {url}"
