@@ -18,6 +18,7 @@ import traceback
 import boto3
 
 import config
+import errors
 import slack_api
 import store
 
@@ -135,13 +136,26 @@ def process_slack_event(ev: dict) -> dict:
             import llm
 
             answer = llm.chat(store.get_history(conv_key), text)
-        slack_api.update_message(channel, placeholder, answer)
-        store.append_message(conv_key, "user", text)
-        store.append_message(conv_key, "assistant", answer)
     except Exception as e:
         traceback.print_exc()
-        slack_api.update_message(channel, placeholder, f"エラーが発生しました: `{type(e).__name__}: {e}`")
+        answer = errors.reply_for(e)
+        slack_api.update_message(channel, placeholder, answer)
+        # ToDo の登録などが済んでいれば、次に話しかけたとき Iza が分かるよう履歴に残す
+        if getattr(e, "done", None):
+            _save_history(conv_key, text, answer)
+        return {"ok": True}
+    slack_api.update_message(channel, placeholder, answer)
+    _save_history(conv_key, text, answer)
     return {"ok": True}
+
+
+def _save_history(conv_key: str, text: str, answer: str) -> None:
+    """会話履歴の保存。失敗しても、もう送った返答をエラー表示で上書きしない。"""
+    try:
+        store.append_message(conv_key, "user", text)
+        store.append_message(conv_key, "assistant", answer)
+    except Exception:
+        traceback.print_exc()
 
 
 def record_diary(ev: dict) -> dict:

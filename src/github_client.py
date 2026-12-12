@@ -5,6 +5,7 @@ Issue には期限フィールドがないため、本文に `due: YYYY-MM-DD` �
 
 import base64
 import re
+import time
 from datetime import date
 from urllib.parse import quote
 
@@ -110,6 +111,21 @@ def read_file(path: str, max_chars: int = 20000) -> str:
     return text
 
 
+def _committed_url(path: str, content: str) -> str | None:
+    """PUT が 5xx でも実際にはコミットできていることがあるので、読み直して中身が一致すればその URL を返す。"""
+    time.sleep(1)
+    try:
+        res = _request("GET", _contents(path))
+        if res.status_code != 200:
+            return None
+        data = res.json()
+        if base64.b64decode(data["content"]).decode("utf-8", errors="replace") == content:
+            return data["html_url"]
+    except Exception as e:
+        print(f"re-read after {path} PUT failed: {e!r}")
+    return None
+
+
 def commit_file(path: str, content: str, message: str) -> str:
     """ファイルを作成または上書きしてコミットし、ファイルの URL を返す。"""
     existing = _request("GET", _contents(path))
@@ -119,6 +135,8 @@ def commit_file(path: str, content: str, message: str) -> str:
     elif existing.status_code != 404:
         existing.raise_for_status()
     res = _request("PUT", _contents(path), json=payload)
+    if res.status_code >= 500 and (url := _committed_url(path, content)):
+        return url
     res.raise_for_status()
     return res.json()["content"]["html_url"]
 
@@ -138,11 +156,14 @@ def update_file(path: str, transform, message: str, attempts: int = 3) -> str:
             current = base64.b64decode(data["content"]).decode("utf-8", errors="replace")
         elif existing.status_code != 404:
             existing.raise_for_status()
-        payload["content"] = base64.b64encode(transform(current).encode()).decode()
+        content = transform(current)
+        payload["content"] = base64.b64encode(content.encode()).decode()
         res = _request("PUT", _contents(path), json=payload)
         # 409: sha が古い（他の処理が先に更新した） / 422: 新規作成のつもりが先に作られていた
         if res.status_code in (409, 422) and attempt < attempts - 1:
             continue
+        if res.status_code >= 500 and (url := _committed_url(path, content)):
+            return url
         res.raise_for_status()
         return res.json()["content"]["html_url"]
     raise RuntimeError("unreachable")

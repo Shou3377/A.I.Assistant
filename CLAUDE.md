@@ -40,6 +40,7 @@ main への push（PR のマージ）で GitHub Actions が `sam build` → `sam
 | `diary.py` | 日記チャンネルの投稿を日報ファイル末尾の `## 日記` に追記、日記セクションの分割・差し替え |
 | `store.py` | DynamoDB 単一テーブル（pk/sk）。キー設計は docstring 参照 |
 | `usage.py` | 料金表 `PRICES` とコスト計算。モデルを追加・変更したら料金表も更新する |
+| `errors.py` | Slack に出すエラー文。書き込み系ツールが済んだ後に失敗したら（`llm.PartialFailure`）済んだ操作を先に書く。API キー無効などは直し方を一言添える |
 | `config.py` | 秘密情報は全部 SSM（`/ai-secretary/*`）から一括取得しコンテナ内でキャッシュ。環境変数でモデル等を設定 |
 | `google_calendar.py` / `github_client.py` / `slack_api.py` | 外部 API の薄いラッパー（`requests` 直叩き。SDK は使っていない） |
 
@@ -61,6 +62,7 @@ main への push（PR のマージ）で GitHub Actions が `sam build` → `sam
   日報は `## 日記` の断片（振り返りへの返信も日記に追記してから使う）と ToDo から作り、`## 日記` セクションは原文のまま残す（`diary.with_report`）。
   作り直し判定と、移動済み ToDo の補完のため、作成時の断片数と翌日に移した ToDo を `REPORT/<date>` に保存している。
   同じファイルへの同時書き込みは `github_client.update_file` が読み直してリトライする。
+- エラー表示：登録などが済んだ後の失敗を「エラー」だけで返さない。会話は `llm.PartialFailure` で済んだ操作を添え、振り返りは日記に記録できたことを伝える（日報は翌朝 5:00 に作り直される）。GitHub の PUT が 5xx でも読み直して中身が一致すれば成功とみなす（`github_client._committed_url`）。
 - 返信スレッド：ユーザーがスレッド内で書いたときだけスレッド返信。会話キーは `channel` または `channel:thread_ts`。
 - 振り返り待ち状態は 22:00 から 14 時間有効。日記への追記＋日報作成として処理するのは振り返りメッセージへのスレッド返信（`thread_ts == pending["ts"]`）だけで、スレッド外の DM は通常の `chat()` に回す（日報処理ではツールが使えないため）。
 - キャラクター・口調・返答スタイル・返答テンプレートは秘書用リポジトリの `secretary.md` に一本化している。prompts.py に書かない。
